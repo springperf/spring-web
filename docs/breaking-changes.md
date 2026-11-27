@@ -16,7 +16,7 @@
 | **3.5.9** | 未发布 | 派发类型感知的 Filter 链与动态 Filter 派发声明、`forward:` 视图与 Flash/RedirectAttributes、Spring MVC 视图/内容协商桥接；视图后缀与协商模板命名对齐 Spring MVC，异步与 Filter 部分公开签名调整；响应基类受保护状态字段、请求/交换属性只读与懒创建契约调整 |
 | **4.1.8** | 2026-11-27 | 同步 3.5.8 变更到 Boot 4.1 基线（并新增 Boot 4.2 可选兼容）；Servlet 规范语义收紧、动态注册生效、批处理默认 2ms 攒批窗口、重复 `startAsync` 与日期头解析抛异常 |
 | **2.7.8** | 2026-11-26 | 支持的 Spring Boot 收敛为 2.7.x；预设 `Content-Type` 与返回值类型不匹配时改为显式失败 |
-| **3.5.8** | 2026-11-25（预计） | Servlet 规范语义收紧并真正实现动态注册；批处理默认启用 2ms 攒批窗口；重复 `startAsync` 与日期头解析改为抛异常 |
+| **3.5.8** | 2026-11-25 | Servlet 规范语义收紧并真正实现动态注册；批处理默认启用 2ms 攒批窗口；重复 `startAsync` 与日期头解析改为抛异常 |
 | **2.7.7** | 2026-10-13 | 配置键对齐 Spring Boot（旧键移除/改名）、响应分帧与 Servlet `flush` 语义、条件请求与 Range、扩展点签名 |
 | **3.5.7** | 2026-10-08 | 配置键对齐 Spring Boot / Tomcat：移除旧配置键别名，扩展点签名与兼容层类调整 |
 | **2.7.6** | 2026-09-10 | 模块拆分（`spring-web-support` → `spring-web-servlet` + `spring-web-mvc-support`）、`redirect:` 语义收紧、视图解析失败不再静默、生产级 Netty / 线程池默认值 |
@@ -100,7 +100,7 @@
 
 ---
 
-## [3.5.8] - 2026-11-25（预计）
+## [3.5.8] - 2026-11-25
 | 项 | 旧行为 | 新行为 |
 |---|---|---|
 | `ServletContext.addServlet` / `addFilter` | 返回 `null` 或空实现，调用方可能误判注册成功 | 按 Servlet 规范返回 `ServletRegistration.Dynamic` / `FilterRegistration.Dynamic`，可配 URL 映射、初始化参数、`load-on-startup`、`async-supported`；仅在 `ServletContextListener#contextInitialized()` 期间开放注册，之后写操作抛 `IllegalStateException`，重名与 URL 冲突会明确报错。`addJspFile()` 仍不支持（JSP 走 `jsp:` 视图），`createServlet()` / `createFilter()` 可用。**迁移**：原先按返回 `null` 判失败的兼容代码改为使用返回的 Dynamic 对象 |

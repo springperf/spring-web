@@ -23,7 +23,7 @@
 | **3.5.9** | unreleased | Dispatch-type-aware filter chains and declared dynamic-filter dispatch types, `forward:` views and Flash/RedirectAttributes, Spring MVC view/content-negotiation bridges; view suffix and negotiated template naming aligned with Spring MVC, async and filter public signatures adjusted; response base protected state fields and request/exchange attribute read-only/lazy contracts adjusted |
 | **4.1.8** | 2026-11-27 | 3.5.8 changes synchronised onto the Boot 4.1 baseline (with optional Boot 4.2 compatibility added): Servlet specification semantics tightened, dynamic registration implemented, 2ms batching window on by default, repeated `startAsync` and unparseable date headers throw |
 | **2.7.8** | 2026-11-26 | Supported Spring Boot narrowed to 2.7.x; a preset `Content-Type` that does not match the return type now fails explicitly |
-| **3.5.8** | 2026-11-25 (expected) | Servlet specification semantics tightened and dynamic registration actually implemented; batching window on by default (2ms); repeated `startAsync` and unparseable date headers throw |
+| **3.5.8** | 2026-11-25 | Servlet specification semantics tightened and dynamic registration actually implemented; batching window on by default (2ms); repeated `startAsync` and unparseable date headers throw |
 | **2.7.7** | 2026-10-13 | Configuration keys aligned with Spring Boot (old keys removed / renamed), response framing and Servlet `flush` semantics, conditional requests and Range, extension-point signatures |
 | **3.5.7** | 2026-10-08 | Configuration keys aligned with Spring Boot / Tomcat: old key aliases removed, extension-point signatures and compat-layer classes adjusted |
 | **2.7.6** | 2026-09-10 | Module split (`spring-web-support` → `spring-web-servlet` + `spring-web-mvc-support`), tightened `redirect:` semantics, view resolution no longer silent, production-grade Netty / pool defaults |
@@ -107,7 +107,7 @@
 
 ---
 
-## [3.5.8] - 2026-11-25 (expected)
+## [3.5.8] - 2026-11-25
 | Item | Old behaviour | New behaviour |
 |---|---|---|
 | `ServletContext.addServlet` / `addFilter` | returned `null` or did nothing, so callers could believe registration succeeded | now return the spec-defined `ServletRegistration.Dynamic` / `FilterRegistration.Dynamic` with URL mappings, init parameters, `load-on-startup` and `async-supported`. Registration is open only during `ServletContextListener#contextInitialized()`; later writes throw `IllegalStateException`, and duplicate names or clashing URL patterns are reported. `addJspFile()` remains unsupported (JSPs are routed through `jsp:` views); `createServlet()` / `createFilter()` are available. **Migration**: compatibility code that checked for a `null` return should use the returned Dynamic object instead |
