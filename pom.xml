@@ -60,7 +60,7 @@
         <gpg.passphrase>${env.GPG_PASSPHRASE}</gpg.passphrase>
 
         <!-- 第三方依赖版本统一管理 -->
-        <netty.version>4.1.137.Final</netty.version>
+        <netty.version>4.1.141.Final</netty.version>
         <jackson.version>2.18.12</jackson.version>
         <!-- Jackson 注解组件可独立于 core/databind 对齐版本 -->
         <jackson-annotations.version>2.18.12</jackson-annotations.version>
