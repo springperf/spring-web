@@ -39,7 +39,7 @@ The lowest supported line across the three branches is **Spring Boot 2.7.x** (va
 | Spring Framework | **5.3.x** | Managed by Spring Boot | |
 | JDK | **8, 11, 17** | 8, 11, 17 verified | Compile target `java.version=8` |
 | Servlet API | **javax.servlet 4.0.1** | 4.0.x | |
-| Netty | **4.1.137.Final** | 4.1.x (manually overridden) | Spring Boot 2.7.x manages a lower version by default |
+| Netty | **4.1.141.Final** | 4.1.x (manually overridden) | Spring Boot 2.7.x manages a lower version by default |
 | Jackson | **2.17.2** | 2.17.x (manually overridden) | Spring Boot 2.7.x manages 2.13.x by default |
 | Lombok | **1.18.24** | 1.18.x | |
 | JMH | **1.37** | 1.37 | Benchmark module only |
@@ -72,7 +72,7 @@ The lowest supported line across the three branches is **Spring Boot 2.7.x** (va
 | Spring Framework | **6.2.x** | 6.1.x ~ 6.2.x | Managed by Spring Boot |
 | JDK | **17** | 17 / 21 / 25 (CI matrix, see [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)) | Compile target `java.version=17`; JDK 21+ supports virtual threads (see below) |
 | Servlet API | **jakarta.servlet 6.0** | 6.0.x | javax.servlet incompatible |
-| Netty | **4.1.137.Final** | 4.1.x | |
+| Netty | **4.1.141.Final** | 4.1.x | |
 | Jackson | **2.18.12** | 2.18.x | |
 | Lombok | **1.18.46** | 1.18.30+ | Higher version needed for JDK 17+ compatibility |
 | JMH | **1.37** | 1.37 | Benchmark module only |
