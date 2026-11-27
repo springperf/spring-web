@@ -77,7 +77,7 @@ Versions below are the actual resolved artifacts from the project's `spring-boot
 | OkHttp (JMH client) | **4.12.0** |
 | JMH | **1.37** |
 
-> **Version source:** perf runs on native Netty (see [configuration](configuration.md)); the other four container versions are governed by Spring Boot 3.2.12 dependency management (Spring Framework 6.1.15 → Spring MVC / WebFlux, Tomcat 10.1.33, Undertow 2.3.17.Final, Reactor Netty 1.1.24). Netty 4.1.115.Final / Jackson 2.17.2 / OkHttp 4.12.0 in that table are the versions **actually used for this run** (a benchmark-snapshot anchor, see the test date) and are **not** what today's `master` pom declares (currently Netty `4.1.137.Final`). To reproduce, pin `spring-boot.version` and `netty.version` in `pom.xml`.
+> **Version source:** perf runs on native Netty (see [configuration](configuration.md)); the other four container versions are governed by Spring Boot 3.2.12 dependency management (Spring Framework 6.1.15 → Spring MVC / WebFlux, Tomcat 10.1.33, Undertow 2.3.17.Final, Reactor Netty 1.1.24). Netty 4.1.115.Final / Jackson 2.17.2 / OkHttp 4.12.0 in that table are the versions **actually used for this run** (a benchmark-snapshot anchor, see the test date) and are **not** what today's `master` pom declares (currently Netty `4.1.141.Final`). To reproduce, pin `spring-boot.version` and `netty.version` in `pom.xml`.
 
 ## Benchmarked APIs
 

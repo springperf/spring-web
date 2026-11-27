@@ -16,7 +16,7 @@
 
 - Java 8 源码兼容（`pom.xml` 的 `java.version=8`）
 - Spring Boot 版本：默认且仅支持 **2.7.18**（`spring-boot-2.7` Profile 默认激活并锁定）
-- Netty 4.1.137.Final
+- Netty 4.1.141.Final
 - Jackson 2.18.12、Fastjson 2.0.60（provided）
 - Lombok 1.18.24
 - 测试：Spring Boot Test + JUnit 5.8.2 + OkHttp 4.12.0 + AssertJ 3.22.0 + Mockito 4.5.1 + Actuator
