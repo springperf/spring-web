@@ -123,7 +123,7 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **SSE protocol injection**: line breaks in `id` / `event` are rejected before writing, so upstream values cannot forge extra SSE fields (previously dependent on a Spring patch-level behaviour)
 - **External redirect allowlist**: the optional `spring.web.view.redirect-hosts` restricts external redirect targets and blocks destinations with confusing userinfo
 
-## [3.5.8] - 20261125 (expected)
+## [3.5.8] - 20261125
 > ⚠️ **This release contains breaking changes**: Servlet specification semantics, view error
 > and content-negotiation behaviour, and the validation of several configuration values have
 > changed. **Read the 3.5.8 section of the [breaking changes guide](breaking-changes.md) before upgrading.**
