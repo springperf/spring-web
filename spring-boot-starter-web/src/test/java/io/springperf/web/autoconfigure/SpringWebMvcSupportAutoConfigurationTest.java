@@ -50,6 +50,19 @@ class SpringWebMvcSupportAutoConfigurationTest {
     }
 
     @Test
+    void redirectAttributesArgumentResolverProvider_createsBean() {
+        assertInstanceOf(
+                io.springperf.web.support.mvc.arg.provider.RedirectAttributesArgumentResolverProvider.class,
+                config.redirectAttributesArgumentResolverProvider());
+    }
+
+    @Test
+    void flashMapInterceptor_createsBean() {
+        assertInstanceOf(io.springperf.web.support.mvc.interceptor.FlashMapInterceptor.class,
+                config.flashMapInterceptor());
+    }
+
+    @Test
     void webMvcConfigurerBridge_registersComponent() {
         io.springperf.web.context.WebContext webContext = mock(io.springperf.web.context.WebContext.class);
         io.springperf.web.support.mvc.config.WebMvcConfigurerBridge bridge = config.webMvcConfigurerBridge(webContext);

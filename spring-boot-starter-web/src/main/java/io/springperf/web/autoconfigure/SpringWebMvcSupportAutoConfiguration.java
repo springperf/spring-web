@@ -3,7 +3,9 @@ package io.springperf.web.autoconfigure;
 import io.springperf.web.context.WebContext;
 import io.springperf.web.support.async.stream.ResponseBodyEmitterReturnValueResolver;
 import io.springperf.web.support.codec.interceptor.SupportHttpBodyCodecInterceptorRegistry;
+import io.springperf.web.support.mvc.arg.provider.RedirectAttributesArgumentResolverProvider;
 import io.springperf.web.support.mvc.config.WebMvcConfigurerBridge;
+import io.springperf.web.support.mvc.interceptor.FlashMapInterceptor;
 import io.springperf.web.support.mvc.interceptor.SupportInterceptorRegistry;
 import io.springperf.web.support.mvc.retval.ModelAndViewReturnValueResolver;
 import io.springperf.web.support.mvc.retval.StreamingResponseBodyReturnValueResolver;
@@ -72,5 +74,19 @@ public class SpringWebMvcSupportAutoConfiguration {
         WebMvcConfigurerBridge bridge = new WebMvcConfigurerBridge();
         webContext.registerWebComponent(bridge);
         return bridge;
+    }
+
+    /** {@code RedirectAttributes} 参数解析；必须早于通用 Model provider 认领该类型。 */
+    @Bean
+    @ConditionalOnMissingBean
+    public RedirectAttributesArgumentResolverProvider redirectAttributesArgumentResolverProvider() {
+        return new RedirectAttributesArgumentResolverProvider();
+    }
+
+    /** FlashMap 的输入恢复 / 输出保存；以 Bean 形式由 core InterceptorRegistry 自动注册。 */
+    @Bean
+    @ConditionalOnMissingBean
+    public FlashMapInterceptor flashMapInterceptor() {
+        return new FlashMapInterceptor();
     }
 }
