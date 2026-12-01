@@ -85,6 +85,12 @@ public class WebServerHttpResponseWrapper implements WebServerHttpResponse {
         return response.setHandled();
     }
 
+    /** 委托复位：异步 dispatch 拿到的是包装器时，handled 标记在委托对象上，不级联会导致目标 handler 写入被跳过。 */
+    @Override
+    public void resetHandled() {
+        response.resetHandled();
+    }
+
     @Override
     public void sendError(HttpStatus statusCode) {
         response.sendError(statusCode);

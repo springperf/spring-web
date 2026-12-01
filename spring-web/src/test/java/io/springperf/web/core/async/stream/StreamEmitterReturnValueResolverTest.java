@@ -19,9 +19,9 @@ import org.springframework.http.server.ServerHttpResponse;
 
 import io.springperf.web.context.WebContext;
 import io.springperf.web.core.async.AsyncSupportRegistry;
-import io.springperf.web.core.async.AsyncSupportUtils;
 import io.springperf.web.core.async.PerfAsyncWebRequest;
 import io.springperf.web.core.mapping.MappingHandlerMethod;
+import io.springperf.web.http.RequestAttribute;
 import io.springperf.web.http.RequestContext;
 import io.springperf.web.http.WebServerHttpRequest;
 import io.springperf.web.http.WebServerHttpResponse;
@@ -143,7 +143,7 @@ class StreamEmitterReturnValueResolverTest {
         RequestContext requestContext = mock(RequestContext.class);
         PerfAsyncWebRequest asyncWebRequest = mock(PerfAsyncWebRequest.class);
         when(request.getRequestContext()).thenReturn(requestContext);
-        when(requestContext.getAttribute(AsyncSupportUtils.WEB_ASYNC_REQUEST_ATTRIBUTE)).thenReturn(asyncWebRequest);
+        when(requestContext.getAttribute(any(RequestAttribute.class))).thenReturn(asyncWebRequest);
 
         resolver.resolveReturnValue(entity, null, request, response);
 

@@ -108,15 +108,15 @@ Servlet 3.0+ 允许在启动期用 `ServletContext` 编程式注册组件。本�
 | 能力 | 行为 |
 |------|------|
 | `addServlet(name, Servlet)` / `addServlet(name, Class)` / `addServlet(name, className)` | 在 `ServletContextListener#contextInitialized` 期间登记，Phase1 由框架统一 `init()` 并注册路由 |
-| `addFilter(name, Filter)` / 同名 Class/字符串重载 | 在 `contextInitialized` 期间登记，Phase3 追加到 filter 链尾部；`setInitParameter` 经 `filter.init()` 生效 |
+| `addFilter(name, Filter)` / 同名 Class/字符串重载 | 在 `contextInitialized` 期间登记，Phase3 按 `isMatchAfter` 插到 filter 链首或链尾（默认链尾）；`setInitParameter` 经 `filter.init()` 生效 |
 | `createServlet` / `createFilter` | 只创建实例（反射 + Spring 依赖注入），不注册 |
 | `getServletRegistration(s)` / `getFilterRegistration(s)` | 返回真实注册项；servlet 视图包含 Spring bean servlet 与动态注册项 |
 | 窗口外调用 `addServlet` / `addFilter` | 抛 `IllegalStateException`（规范要求），不会静默无效 |
-| `addJspFile` | 不支持：JSP 由 `JspViewResolver` 统一路由（`/**/*.jsp`），请返回 `jsp:` 视图名 |
+| `addJspFile` | 支持：登记一个把请求转发到固定 JSP 的 servlet，需再 `addMapping` 指定 URL；`jspFile` 必须以 `/` 开头、以 `.jsp` 结尾。URL 映射不得覆盖该 JSP 自身（如 `/jsp/hello.jsp`、`/jsp/*`、`*.jsp`），注册时拒绝；两个 `addJspFile` 注册项互相指向对方 JSP 会在运行时检测并报错 |
 | `addMapping` 的 URL pattern 冲突 | 返回冲突集合（规范契约），不会覆盖已有 servlet 的映射 |
-| `FilterRegistration#addMappingForServletNames` | 不支持：框架按路径规则路由，没有 servlet name 到请求的映射表 |
-| `addMappingForUrlPatterns(isMatchAfter=false)` | 不支持：filter 顺序由 `@Order` 固定，只能追加到链尾 |
-| 非 `DispatcherType.REQUEST` | 不支持：框架没有 FORWARD/ERROR 派发 |
+| `FilterRegistration#addMappingForServletNames` | 支持：按 servlet 名展开为该 servlet 已登记的 URL pattern；引用未注册的 servlet 名时忽略并告警 |
+| `addMappingForUrlPatterns(isMatchAfter=false)` | 支持：按规范插到既有 filter 链之前；同类 filter 保持注册顺序，`true`（默认）追加到链尾。同一 filter 在同一派发类型下的多条映射合并为一条链项（每请求只执行一次），混用 `false`/`true` 时取链首位置并告警 |
+| 非 `DispatcherType.REQUEST` | FORWARD / INCLUDE 支持内层过滤链；Servlet 原生按路径的异步再派发（dispatcher type 为 `ASYNC`）按声明的 `ASYNC` 映射执行内层链；ERROR 不支持（框架没有 ERROR 派发，只声明 ERROR 的 filter 不参与任何派发）。`@WebFilter(dispatcherTypes = ...)` 与动态 `addMappingForUrlPatterns` 的声明决定 Servlet 派发链中的 REQUEST / FORWARD / INCLUDE / ASYNC 参与。框架异步结果链是另一条独立链：原生 `WebFilter` 默认不参与，Servlet Filter 适配器默认参与，与声明的 dispatcherTypes 无关；动态注册时取该 filter 所有映射路径的并集，只执行一次 |
 | `setServletSecurity` / `setMultipartConfig` | 没有对应的请求级模型：前者返回全部映射表示「未应用」，后者只记录并告警 |
 
 ```java

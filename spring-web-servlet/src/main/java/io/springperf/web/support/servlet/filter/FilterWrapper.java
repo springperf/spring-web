@@ -14,8 +14,10 @@ import io.springperf.web.support.servlet.context.ServletAdapterContext;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.IdentityHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 
 public class FilterWrapper implements WebFilter, LifecycleWebComponent {
@@ -31,6 +33,22 @@ public class FilterWrapper implements WebFilter, LifecycleWebComponent {
 
     /** 动态注册时显式给定的 init parameters（{@code null} → 从 {@code @WebFilter} 解析）。 */
     private final Map<String, String> explicitInitParams;
+
+    /**
+     * 该 Servlet Filter 声明的派发类型（core 枚举）；由适配层从 {@code @WebFilter} 或动态映射写入。 默认等价于 Servlet 规范默认 {@code {REQUEST}}。ERROR
+     * 在该框架永不派发，集合里出现它也只会让对应开关为 false（无 ERROR 开关）。
+     */
+    private Set<io.springperf.web.core.filter.DispatcherType> dispatcherTypes = EnumSet
+            .of(io.springperf.web.core.filter.DispatcherType.REQUEST);
+
+    /**
+     * 是否参与框架异步结果链（Callable / DeferredResult 完成后写回结果）。Servlet Filter 适配默认 true；动态注册的同一底层 Filter 会由适配层生成专用异步视图，
+     * 其他视图关闭此开关，避免同一实例重复执行。
+     */
+    private boolean asyncResultDispatchEnabled = true;
+
+    /** 是否参与 Servlet {@code AsyncContext.dispatch(path)} 派发；由声明的 dispatcherTypes 决定，默认只声明 REQUEST。 */
+    private boolean servletAsyncDispatchEnabled = true;
 
     public FilterWrapper(jakarta.servlet.Filter filter) {
         this(filter, WebFilter.defaultOrder, null, null);
@@ -109,6 +127,55 @@ public class FilterWrapper implements WebFilter, LifecycleWebComponent {
         return order;
     }
 
+    /** 由适配层写入 Servlet Filter 声明的派发类型（core 枚举）。 */
+    public void setDispatcherTypes(Set<io.springperf.web.core.filter.DispatcherType> types) {
+        this.dispatcherTypes = types == null || types.isEmpty() ? Collections.emptySet()
+                : Collections.unmodifiableSet(EnumSet.copyOf(types));
+    }
+
+    /** 由适配层控制是否参与框架异步结果链。 */
+    public void setAsyncResultDispatchEnabled(boolean enabled) {
+        this.asyncResultDispatchEnabled = enabled;
+    }
+
+    /** 由适配层控制是否参与 Servlet ASYNC 派发；异步结果链专用视图需要关闭它，避免 REQUEST/ASYNC 视图重复执行。 */
+    public void setServletAsyncDispatchEnabled(boolean enabled) {
+        this.servletAsyncDispatchEnabled = enabled;
+    }
+
+    @Override
+    public boolean runOnRequestDispatch() {
+        return dispatcherTypes.contains(io.springperf.web.core.filter.DispatcherType.REQUEST);
+    }
+
+    @Override
+    public boolean runOnForwardDispatch() {
+        return dispatcherTypes.contains(io.springperf.web.core.filter.DispatcherType.FORWARD);
+    }
+
+    @Override
+    public boolean runOnIncludeDispatch() {
+        return dispatcherTypes.contains(io.springperf.web.core.filter.DispatcherType.INCLUDE);
+    }
+
+    /**
+     * Servlet Filter 适配层默认参与框架异步结果链（原生 WebFilter 仍默认 false）——与 Servlet 声明的 dispatcherTypes 无关，异步结果链是框架自有语义，不是 Servlet
+     * ASYNC 派发的等价物。 唯一例外：若该 Filter 声明的类型里除 ERROR 外没有任何可派发类型（集合为空），则视为「任何派发都不执行」，异步结果链同样跳过。
+     */
+    @Override
+    public boolean runOnAsyncResultDispatch() {
+        return asyncResultDispatchEnabled && !dispatcherTypes.isEmpty();
+    }
+
+    /**
+     * Servlet ASYNC 派发严格按声明的 dispatcherTypes 决定；默认只声明 REQUEST，因此默认不参与。
+     */
+    @Override
+    public boolean runOnServletAsyncDispatch() {
+        return servletAsyncDispatchEnabled
+                && dispatcherTypes.contains(io.springperf.web.core.filter.DispatcherType.ASYNC);
+    }
+
     @Override
     public void destroyComponent() throws Exception {
         filter.destroy();
@@ -126,12 +193,21 @@ public class FilterWrapper implements WebFilter, LifecycleWebComponent {
         if (adapterContext == null) {
             adapterContext = createServletAdapterContext(request, response, chain);
             ServletAttribute.setAdapterContext(request.getRequestContext(), adapterContext);
-        } else if (adapterContext.getFilterChain() == null) {
+        } else if (!isChainFor(adapterContext.getFilterChain(), chain)) {
+            // filter 链属于「本次派发」，不属于「本次请求」：request/response 可以复用（Servlet 要求同一请求同一个
+            // ServletRequest），但链必须跟着当前派发走。复用外层 REQUEST 链会让嵌套派发里的 filter 调用
+            // chain.doFilter 时把外层链继续往下推——跳过嵌套链剩下的 filter，并让外层 handler 再执行一次
+            // （FORWARD 靠 MappingResult 的临时替换才看起来正确，ASYNC 则直接 "Async already started"）。
             adapterContext.setFilterChain(new PerfHttpServletFilterChain(request, response, chain));
         }
         adapterContext.rebindFrameworkRequest(request);
         adapterContext.rebindFrameworkResponse(response);
         filter.doFilter(adapterContext.getRequest(), adapterContext.getResponse(), adapterContext.getFilterChain());
+    }
+
+    /** 已有适配链是否代理了当前派发的框架链；没有（含 null、或属于外层派发）就必须重建。 */
+    private static boolean isChainFor(jakarta.servlet.FilterChain cached, FilterChain current) {
+        return cached instanceof PerfHttpServletFilterChain && ((PerfHttpServletFilterChain) cached).isFor(current);
     }
 
     protected ServletAdapterContext createServletAdapterContext(WebServerHttpRequest request,

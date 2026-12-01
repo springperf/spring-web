@@ -233,8 +233,8 @@ public class NettyHttpHandler extends ChannelInboundHandlerAdapter {
         NettyServerHttpRequest inFlightReq = attrs.inFlightRequest;
         attrs.inFlightRequest = null;
         if (inFlightReq != null) {
-            io.springperf.web.core.async.PerfAsyncWebRequest async = inFlightReq.getRequestContext()
-                    .getAttribute(io.springperf.web.core.async.AsyncSupportUtils.WEB_ASYNC_REQUEST_ATTRIBUTE);
+            io.springperf.web.core.async.PerfAsyncWebRequest async = io.springperf.web.core.async.AsyncSupportUtils
+                    .getAsyncWebRequestOrNull(inFlightReq);
             if (async != null) {
                 async.releaseOnConnectionClose();
             }

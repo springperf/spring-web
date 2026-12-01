@@ -25,7 +25,6 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 
 import io.springperf.web.context.WebContext;
 import io.springperf.web.core.async.AsyncSupportRegistry;
-import io.springperf.web.core.async.AsyncSupportUtils;
 import io.springperf.web.core.async.PerfAsyncWebRequest;
 import io.springperf.web.core.async.stream.StreamSender;
 import io.springperf.web.core.async.stream.StreamSenderFactory;
@@ -88,10 +87,13 @@ class StreamingResponseBodyReturnValueResolverTest {
 
         // 用真实的属性表模拟 RequestContext：框架里异步持有者与 MappingResult 都走 RequestAttribute，
         // 单纯 when(getAttribute(any())) 无法区分不同属性，会让 produces 相关用例读到错误的值。
+        // 异步属性常量不对外暴露，按 value 类型识别它。
         Map<Integer, Object> attributes = new HashMap<>();
-        attributes.put(AsyncSupportUtils.WEB_ASYNC_REQUEST_ATTRIBUTE.getIndex(), asyncWebRequest);
         lenient().when(requestContext.getAttribute(any(RequestAttribute.class))).thenAnswer(invocation -> {
             RequestAttribute<?> attribute = invocation.getArgument(0);
+            if (attribute.getType() == PerfAsyncWebRequest.class) {
+                return asyncWebRequest;
+            }
             return attributes.get(attribute.getIndex());
         });
         lenient().doAnswer(invocation -> {

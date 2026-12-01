@@ -7,6 +7,7 @@ import static org.mockito.Mockito.*;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -26,10 +27,10 @@ import org.springframework.web.server.ResponseStatusException;
 import io.springperf.web.context.WebContext;
 import io.springperf.web.core.arg.ArgumentResolverRegistry;
 import io.springperf.web.core.async.AsyncSupportRegistry;
-import io.springperf.web.core.async.AsyncSupportUtils;
 import io.springperf.web.core.async.PerfAsyncWebRequest;
 import io.springperf.web.core.cors.CorsRegistry;
 import io.springperf.web.core.exception.ExceptionRegistry;
+import io.springperf.web.core.filter.DispatcherType;
 import io.springperf.web.core.filter.WebFilterRegistry;
 import io.springperf.web.core.interceptor.InterceptorRegistry;
 import io.springperf.web.core.mapping.MappingRegistry;
@@ -42,6 +43,7 @@ import io.springperf.web.http.RequestAttribute;
 import io.springperf.web.http.RequestContext;
 import io.springperf.web.http.WebServerHttpRequest;
 import io.springperf.web.http.WebServerHttpResponse;
+import io.springperf.web.http.WebServerHttpResponseWrapper;
 
 class DispatcherHandlerTest {
 
@@ -62,14 +64,27 @@ class DispatcherHandlerTest {
         WebServerHttpRequest req = mock(WebServerHttpRequest.class);
         RequestContext reqCtx = mock(RequestContext.class);
         when(req.getRequestContext()).thenReturn(reqCtx);
-        // 模拟 fastAttributes 以支持 RequestAttribute 存取
-        Map<RequestAttribute<?>, Object> fastAttrs = new HashMap<>();
-        when(reqCtx.getAttribute(any(RequestAttribute.class))).thenAnswer(inv -> fastAttrs.get(inv.getArgument(0)));
+        // 模拟 fastAttributes 以支持 RequestAttribute 存取；按 value 类型索引，避免依赖属性常量本身
+        Map<Class<?>, Object> fastAttrs = new HashMap<>();
+        when(reqCtx.getAttribute(any(RequestAttribute.class)))
+                .thenAnswer(inv -> fastAttrs.get(((RequestAttribute<?>) inv.getArgument(0)).getType()));
         doAnswer(inv -> {
-            fastAttrs.put(inv.getArgument(0), inv.getArgument(1));
+            fastAttrs.put(((RequestAttribute<?>) inv.getArgument(0)).getType(), inv.getArgument(1));
             return null;
         }).when(reqCtx).setAttribute(any(RequestAttribute.class), any());
         return req;
+    }
+
+    private void bindAsyncRequest(WebServerHttpRequest req, PerfAsyncWebRequest asyncWebRequest) {
+        req.getRequestContext().setAttribute(RequestAttribute.createAttribute(PerfAsyncWebRequest.class),
+                asyncWebRequest);
+    }
+
+    /** 绑定一个携带指定并发结果的异步持有者：异步链末端从该对象读取结果。 */
+    private void bindAsyncResult(WebServerHttpRequest req, Object result) {
+        PerfAsyncWebRequest asyncWebRequest = mock(PerfAsyncWebRequest.class);
+        when(asyncWebRequest.getConcurrentResult()).thenReturn(result);
+        bindAsyncRequest(req, asyncWebRequest);
     }
 
     @BeforeEach
@@ -118,6 +133,13 @@ class DispatcherHandlerTest {
             }
             return null;
         }).when(webFilterRegistry).doFilter(any(), any());
+
+        // doAsyncFilter 默认模拟：异步结果链末端固定回调 handler 的处理主体；
+        // 专门断言链行为的用例会在各自方法里重新 stub（含抛异常场景）。
+        doAnswer(invocation -> {
+            handler.asyncDispatchBody(invocation.getArgument(0), invocation.getArgument(1));
+            return null;
+        }).when(webFilterRegistry).doAsyncFilter(any(), any());
 
         handler.initWithWebContext(webContext);
     }
@@ -420,7 +442,7 @@ class DispatcherHandlerTest {
         // 模拟异步请求
         PerfAsyncWebRequest asyncWebRequest = mock(PerfAsyncWebRequest.class);
         when(asyncWebRequest.isAsyncStarted()).thenReturn(true);
-        req.getRequestContext().setAttribute(AsyncSupportUtils.WEB_ASYNC_REQUEST_ATTRIBUTE, asyncWebRequest);
+        bindAsyncRequest(req, asyncWebRequest);
 
         handler.doHandle(req, resp, mappingContext);
 
@@ -449,7 +471,11 @@ class DispatcherHandlerTest {
         // 模拟异步请求
         PerfAsyncWebRequest asyncWebRequest = mock(PerfAsyncWebRequest.class);
         when(asyncWebRequest.isAsyncStarted()).thenReturn(true);
-        req.getRequestContext().setAttribute(AsyncSupportUtils.WEB_ASYNC_REQUEST_ATTRIBUTE, asyncWebRequest);
+        bindAsyncRequest(req, asyncWebRequest);
+        Object concurrentResult = new Object();
+        when(asyncWebRequest.getConcurrentResult()).thenReturn(concurrentResult);
+        when(asyncWebRequest.hasMetricsStart()).thenReturn(true);
+        when(asyncWebRequest.getMetricsStartNanos()).thenReturn(100L);
 
         // Step 1: doHandle — 存储 start time，不记录 metrics
         when(metrics.getNanoTime()).thenReturn(100L);
@@ -459,8 +485,7 @@ class DispatcherHandlerTest {
 
         // Step 2: asyncDispatch — 取出 start time，记录端到端耗时
         when(metrics.getNanoTime()).thenReturn(500L);
-        Object concurrentResult = new Object();
-        handler.asyncDispatch(req, resp, concurrentResult);
+        handler.asyncDispatch(req, resp);
 
         verify(metrics).recordRequest("GET", "/api/users/{id}", 200, 400L);
         verify(returnValueResolverRegistry).resolveReturnValue(concurrentResult, mappingContext, req, resp);
@@ -485,7 +510,10 @@ class DispatcherHandlerTest {
         // 模拟异步请求，使 doHandle 存储 start time
         PerfAsyncWebRequest asyncWebRequest = mock(PerfAsyncWebRequest.class);
         when(asyncWebRequest.isAsyncStarted()).thenReturn(true);
-        req.getRequestContext().setAttribute(AsyncSupportUtils.WEB_ASYNC_REQUEST_ATTRIBUTE, asyncWebRequest);
+        bindAsyncRequest(req, asyncWebRequest);
+        when(asyncWebRequest.getConcurrentResult()).thenReturn(new RuntimeException("async error"));
+        when(asyncWebRequest.hasMetricsStart()).thenReturn(true);
+        when(asyncWebRequest.getMetricsStartNanos()).thenReturn(100L);
 
         // Step 1: doHandle → 存储 start time
         when(metrics.getNanoTime()).thenReturn(100L);
@@ -495,7 +523,7 @@ class DispatcherHandlerTest {
 
         // Step 2: asyncDispatch 抛异常 → 仍记录端到端耗时
         when(metrics.getNanoTime()).thenReturn(500L);
-        handler.asyncDispatch(req, resp, new RuntimeException("async error"));
+        handler.asyncDispatch(req, resp);
 
         verify(metrics).recordRequest("GET", "/api/users/{id}", 500, 400L);
     }
@@ -559,8 +587,9 @@ class DispatcherHandlerTest {
         WebServerHttpRequest req = createRequest();
         WebServerHttpResponse resp = mock(WebServerHttpResponse.class);
         Throwable error = new RuntimeException("async error");
+        bindAsyncResult(req, error);
 
-        handler.asyncDispatch(req, resp, error);
+        handler.asyncDispatch(req, resp);
 
         verify(exceptionRegistry).handle(error, req, resp);
     }
@@ -573,8 +602,9 @@ class DispatcherHandlerTest {
         MappingResult matched = MappingResult.matched(mappingContext);
         MappingResult.set(req, matched);
         Object concurrentResult = new Object();
+        bindAsyncResult(req, concurrentResult);
 
-        handler.asyncDispatch(req, resp, concurrentResult);
+        handler.asyncDispatch(req, resp);
 
         verify(returnValueResolverRegistry).resolveReturnValue(concurrentResult, mappingContext, req, resp);
     }
@@ -584,7 +614,7 @@ class DispatcherHandlerTest {
         WebServerHttpRequest req = createRequest();
         WebServerHttpResponse resp = mock(WebServerHttpResponse.class);
 
-        handler.asyncDispatch(req, resp, null);
+        handler.asyncDispatch(req, resp);
 
         verify(interceptorRegistry).postHandle(req, resp, null);
         verify(interceptorRegistry).afterCompletion(req, resp, null);
@@ -601,13 +631,93 @@ class DispatcherHandlerTest {
                 any(), any(), any());
 
         Object concurrentResult = new Object();
-        handler.asyncDispatch(req, resp, concurrentResult);
+        bindAsyncResult(req, concurrentResult);
+        handler.asyncDispatch(req, resp);
 
         // result is set before resolveReturnValue throws, so it's the concurrentResult
         verify(interceptorRegistry).postHandle(req, resp, concurrentResult);
         // 序列化异常不再被吞掉：路由到 ExceptionRegistry，afterCompletion 携带真实异常
         verify(exceptionRegistry).handle(any(Throwable.class), eq(req), eq(resp));
         verify(interceptorRegistry).afterCompletion(eq(req), eq(resp), any(Throwable.class));
+    }
+
+    @Test
+    void asyncDispatch_resetsHandledBeforeRunningAsyncFilters() throws Exception {
+        WebServerHttpRequest req = createRequest();
+        WebServerHttpResponse delegate = mock(WebServerHttpResponse.class);
+        // 包装器形态：复位必须走接口方法级联到真正持有标记的响应，不能靠 instanceof 判断
+        WebServerHttpResponseWrapper resp = new WebServerHttpResponseWrapper(delegate);
+
+        List<String> order = new ArrayList<>();
+        doAnswer(invocation -> {
+            order.add("reset");
+            return null;
+        }).when(delegate).resetHandled();
+        doAnswer(invocation -> {
+            order.add("filters");
+            handler.asyncDispatchBody(invocation.getArgument(0), invocation.getArgument(1));
+            return null;
+        }).when(webFilterRegistry).doAsyncFilter(eq(req), eq(resp));
+
+        handler.asyncDispatch(req, resp);
+
+        assertEquals(List.of("reset", "filters"), order, "异步 filter 链前必须已复位 handled");
+        verify(webFilterRegistry).doAsyncFilter(eq(req), eq(resp));
+    }
+
+    @Test
+    void asyncDispatch_asyncFilterThrows_afterCompletionWithoutPostHandle() throws Exception {
+        WebServerHttpRequest req = createRequest();
+        WebServerHttpResponse resp = mock(WebServerHttpResponse.class);
+        RuntimeException error = new RuntimeException("filter boom");
+        doThrow(error).when(webFilterRegistry).doAsyncFilter(eq(req), eq(resp));
+
+        handler.asyncDispatch(req, resp);
+
+        // filter 抛异常：handler 不在本链执行，按 Spring 语义只做 afterCompletion，不调 postHandle
+        verify(exceptionRegistry).handle(error, req, resp);
+        verify(interceptorRegistry).afterCompletion(req, resp, error);
+        verify(interceptorRegistry, never()).postHandle(any(), any(), any());
+        // 并发结果不再被写回：避免异常响应被二次覆盖
+        verify(returnValueResolverRegistry, never()).resolveReturnValue(any(), any(), any(), any());
+    }
+
+    @Test
+    void asyncDispatch_asyncFilterThrows_initsAndCleansUpContext() throws Exception {
+        WebServerHttpRequest req = createRequest();
+        MappingResult.set(req, MappingResult.notFound());
+        WebServerHttpResponse resp = mock(WebServerHttpResponse.class);
+        RuntimeException error = new RuntimeException("filter boom");
+        doThrow(error).when(webFilterRegistry).doAsyncFilter(eq(req), eq(resp));
+
+        // spy 以观察上下文初始化/清理：异步完成线程不应依赖初始请求的 ThreadLocal
+        DispatcherHandler spied = spy(handler);
+        when(spied.initContextHolders(any(), any())).thenReturn(true);
+
+        spied.asyncDispatch(req, resp);
+
+        verify(spied).initContextHolders(req, resp);
+        verify(spied).removeContextHolders(req, resp);
+        verify(exceptionRegistry).handle(error, req, resp);
+        verify(interceptorRegistry).afterCompletion(req, resp, error);
+        verify(interceptorRegistry, never()).postHandle(any(), any(), any());
+    }
+
+    @Test
+    void asyncDispatch_runsAsyncFilterChainEvenOnDirectCall() throws Exception {
+        WebServerHttpRequest req = createRequest();
+        WebServerHttpResponse resp = mock(WebServerHttpResponse.class);
+        PathMappingContext mappingContext = mock(PathMappingContext.class);
+        MappingResult.set(req, MappingResult.matched(mappingContext));
+        Object concurrentResult = new Object();
+        bindAsyncResult(req, concurrentResult);
+
+        handler.asyncDispatch(req, resp);
+
+        // 异步结果链走独立的 doAsyncFilter，不复用带派发类型的嵌套链
+        verify(webFilterRegistry).doAsyncFilter(eq(req), eq(resp));
+        verify(webFilterRegistry, never()).doFilter(any(), any(), any(DispatcherType.class));
+        verify(returnValueResolverRegistry).resolveReturnValue(concurrentResult, mappingContext, req, resp);
     }
 
     // ==================== initContextHolders / removeContextHolders ====================

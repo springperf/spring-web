@@ -108,15 +108,15 @@ Servlet 3.0+ allows programmatic registration through the `ServletContext`. The 
 | Capability | Behaviour |
 |------------|-----------|
 | `addServlet(name, Servlet)` / `addServlet(name, Class)` / `addServlet(name, className)` | Registered during `ServletContextListener#contextInitialized`; Phase 1 calls `init()` and maps the routes |
-| `addFilter(name, Filter)` and the Class/String overloads | Registered during `contextInitialized`; Phase 3 appends it to the end of the filter chain, and `setInitParameter` reaches the filter through `init()` |
+| `addFilter(name, Filter)` and the Class/String overloads | Registered during `contextInitialized`; Phase 3 inserts it at the head or tail of the filter chain according to `isMatchAfter` (tail by default), and `setInitParameter` reaches the filter through `init()` |
 | `createServlet` / `createFilter` | Only creates the instance (reflection + Spring dependency injection), does not register |
 | `getServletRegistration(s)` / `getFilterRegistration(s)` | Return real registrations; the servlet view contains Spring bean servlets and dynamic ones |
 | Calling `addServlet` / `addFilter` after startup | Throws `IllegalStateException` (as the specification requires) instead of silently doing nothing |
-| `addJspFile` | Not supported: JSPs are routed by `JspViewResolver` (`/**/*.jsp`); return a `jsp:` view name instead |
+| `addJspFile` | Supported: registers a servlet that forwards to a fixed JSP; follow with `addMapping` to set the URL. `jspFile` must start with `/` and end with `.jsp`. The URL mapping must not cover that JSP itself (e.g. `/jsp/hello.jsp`, `/jsp/*`, `*.jsp`) — registration rejects it; two `addJspFile` registrations pointing at each other's JSP are detected at runtime |
 | URL pattern conflict in `addMapping` | Returns the conflicting patterns (specification contract) instead of overriding another servlet's mapping |
-| `FilterRegistration#addMappingForServletNames` | Not supported: the framework routes by path rule and has no servlet-name lookup table |
-| `addMappingForUrlPatterns(isMatchAfter=false)` | Not supported: filter order is fixed by `@Order`, a dynamic filter can only be appended |
-| Dispatcher types other than `REQUEST` | Not supported: the framework has no FORWARD/ERROR dispatch |
+| `FilterRegistration#addMappingForServletNames` | Supported: expanded to the URL patterns registered for that servlet; an unknown servlet name is ignored with a warning |
+| `addMappingForUrlPatterns(isMatchAfter=false)` | Supported: inserted before the existing filter chain as the specification requires; filters in the same group keep registration order, `true` (the default) appends to the tail. Multiple mappings of the same filter and dispatcher type are merged into one chain entry (invoked once per request); mixing `false`/`true` places it at the head with a warning |
+| Dispatcher types other than `REQUEST` | FORWARD / INCLUDE are supported as inner filter chains; Servlet native path-based async re-dispatch (dispatcher type `ASYNC`) runs the inner chain according to the declared `ASYNC` mappings; ERROR is not supported (the framework has no ERROR dispatch; a filter declaring only ERROR participates in no dispatch). `@WebFilter(dispatcherTypes = ...)` and dynamic `addMappingForUrlPatterns` declarations decide REQUEST / FORWARD / INCLUDE / ASYNC participation in Servlet dispatch chains. The framework async result chain is a separate chain: native `WebFilter` filters do not participate by default, Servlet Filter adapters do, regardless of the declared dispatcherTypes; dynamic registrations use the union of all mapped paths for that filter and run once |
 | `setServletSecurity` / `setMultipartConfig` | No request-level model exists: the former returns all mappings as "not applied", the latter only records a warning |
 
 ```java

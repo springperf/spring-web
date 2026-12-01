@@ -147,6 +147,17 @@ public interface WebServerHttpResponse extends ServerHttpResponse {
     boolean setHandled();
 
     /**
+     * Reset the handled flag so that a subsequent dispatch can write the response body again.
+     * <p>
+     * Used by async dispatch: the initial dispatch has already marked the response as handled, and the target handler
+     * of {@code AsyncContext#dispatch(String)} must be able to produce a new body. Default implementation is a no-op;
+     * implementations that track the flag override it, wrappers delegate it.
+     * </p>
+     */
+    default void resetHandled() {
+    }
+
+    /**
      * Send an error response with the given status code.
      *
      * @param statusCode

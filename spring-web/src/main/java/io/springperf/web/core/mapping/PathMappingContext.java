@@ -8,6 +8,7 @@ import org.springframework.util.CollectionUtils;
 import org.springframework.web.method.HandlerMethod;
 
 import io.springperf.web.core.cors.provider.CorsConfigurationProvider;
+import io.springperf.web.core.filter.AsyncFilterChain;
 import io.springperf.web.core.filter.DefaultFilterChain;
 import io.springperf.web.core.interceptor.HandlerInterceptor;
 import io.springperf.web.core.invoker.CustomInvoker;
@@ -40,6 +41,11 @@ public class PathMappingContext extends MappingHandlerMethod {
     private volatile List<HandlerInterceptor> cachedInterceptors;
     private volatile CorsConfigurationProvider corsConfigurationProvider;
     private volatile DefaultFilterChain cachedFilterChain;
+    /**
+     * 异步结果链缓存，与 {@link #cachedFilterChain} 同理由 WebFilterRegistry 以双重检查锁定写入。 链对象本身无状态（本次派发的 index 存在请求绑定的
+     * AsyncWebRequest 上，末端固定调用 DispatcherHandler.asyncDispatchBody），因此可被所有请求共享、无需每次派发新建。
+     */
+    private volatile AsyncFilterChain cachedAsyncFilterChain;
 
     public PathMappingContext(HandlerMethod handlerMethod, List<Matcher> matchers, String pathRule) {
         super(handlerMethod);
@@ -100,6 +106,14 @@ public class PathMappingContext extends MappingHandlerMethod {
 
     public void setCachedFilterChain(DefaultFilterChain cachedFilterChain) {
         this.cachedFilterChain = cachedFilterChain;
+    }
+
+    public AsyncFilterChain getCachedAsyncFilterChain() {
+        return cachedAsyncFilterChain;
+    }
+
+    public void setCachedAsyncFilterChain(AsyncFilterChain cachedAsyncFilterChain) {
+        this.cachedAsyncFilterChain = cachedAsyncFilterChain;
     }
 
     public List<MediaType> getProducibleMediaTypes() {
