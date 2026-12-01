@@ -105,6 +105,53 @@ class WebMvcConfigurerBridgeTest {
         verify(webContext, never()).getWebComponentWithDefault(any(), any());
     }
 
+    @Test
+    void configureViewResolvers_registersAdaptedSpringResolver() throws Exception {
+        io.springperf.web.view.ViewResolverRegistry frameworkRegistry = mock(
+                io.springperf.web.view.ViewResolverRegistry.class);
+        when(webContext.getWebComponent(io.springperf.web.view.ViewResolverRegistry.class))
+                .thenReturn(frameworkRegistry);
+        org.springframework.web.servlet.ViewResolver springResolver = mock(
+                org.springframework.web.servlet.ViewResolver.class);
+        when(applicationContext.getBeansOfType(WebMvcConfigurer.class))
+                .thenReturn(Collections.singletonMap("viewCfg", new WebMvcConfigurer() {
+                    @Override
+                    public void configureViewResolvers(
+                            org.springframework.web.servlet.config.annotation.ViewResolverRegistry registry) {
+                        registry.viewResolver(springResolver).order(7);
+                    }
+                }));
+
+        bridge.initComponentPhase1();
+
+        ArgumentCaptor<io.springperf.web.context.WebComponent> captor = ArgumentCaptor
+                .forClass(io.springperf.web.context.WebComponent.class);
+        verify(frameworkRegistry).registerWebComponent(captor.capture());
+        io.springperf.web.context.WebComponent adapter = captor.getValue();
+        assertTrue(adapter instanceof io.springperf.web.view.ViewResolver);
+        assertEquals(7, adapter.getOrder(), "registry.order(...) 应作为未标注 order 的解析器的默认顺序");
+    }
+
+    @Test
+    void configureContentNegotiation_registersMediaTypeSuffix() throws Exception {
+        io.springperf.web.view.ViewResolverRegistry frameworkRegistry = mock(
+                io.springperf.web.view.ViewResolverRegistry.class);
+        when(webContext.getWebComponent(io.springperf.web.view.ViewResolverRegistry.class))
+                .thenReturn(frameworkRegistry);
+        when(applicationContext.getBeansOfType(WebMvcConfigurer.class))
+                .thenReturn(Collections.singletonMap("negCfg", new WebMvcConfigurer() {
+                    @Override
+                    public void configureContentNegotiation(
+                            org.springframework.web.servlet.config.annotation.ContentNegotiationConfigurer configurer) {
+                        configurer.mediaType("json", org.springframework.http.MediaType.APPLICATION_JSON);
+                    }
+                }));
+
+        bridge.initComponentPhase1();
+
+        verify(frameworkRegistry).registerMediaTypeSuffix(org.springframework.http.MediaType.APPLICATION_JSON, "json");
+    }
+
     // ---- Interceptors ----
 
     @Test
@@ -1047,15 +1094,17 @@ class WebMvcConfigurerBridgeTest {
     void unsupportedCallbacks_constantCoversExpectedMethods() {
         // 7 个未桥接回调均应被登记（覆写即静默失效，需 WARN）；addViewControllers 已桥接，不再登记
         assertTrue(WebMvcConfigurerBridge.UNSUPPORTED_CALLBACKS.containsKey("configurePathMatch"));
-        assertTrue(WebMvcConfigurerBridge.UNSUPPORTED_CALLBACKS.containsKey("configureContentNegotiation"));
+        assertFalse(WebMvcConfigurerBridge.UNSUPPORTED_CALLBACKS.containsKey("configureContentNegotiation"),
+                "configureContentNegotiation 已桥接，不应再出现在未桥接清单");
         assertTrue(WebMvcConfigurerBridge.UNSUPPORTED_CALLBACKS.containsKey("configureDefaultServletHandling"));
         assertTrue(WebMvcConfigurerBridge.UNSUPPORTED_CALLBACKS.containsKey("configureHandlerExceptionResolvers"));
         assertTrue(WebMvcConfigurerBridge.UNSUPPORTED_CALLBACKS.containsKey("configureMessageCodesResolver"));
         assertTrue(WebMvcConfigurerBridge.UNSUPPORTED_CALLBACKS.containsKey("configureMessageConverters"));
-        assertTrue(WebMvcConfigurerBridge.UNSUPPORTED_CALLBACKS.containsKey("configureViewResolvers"));
+        assertFalse(WebMvcConfigurerBridge.UNSUPPORTED_CALLBACKS.containsKey("configureViewResolvers"),
+                "configureViewResolvers 已桥接，不应再出现在未桥接清单");
         assertFalse(WebMvcConfigurerBridge.UNSUPPORTED_CALLBACKS.containsKey("addViewControllers"),
                 "addViewControllers 已桥接，不应再出现在未桥接清单");
-        assertEquals(7, WebMvcConfigurerBridge.UNSUPPORTED_CALLBACKS.size());
+        assertEquals(5, WebMvcConfigurerBridge.UNSUPPORTED_CALLBACKS.size());
     }
 
     @Test
@@ -1245,6 +1294,38 @@ class WebMvcConfigurerBridgeTest {
     }
 
     @Test
+    void viewControllerInvoker_redirect_customStatusIsNotOverridden() throws Throwable {
+        ViewControllerInvoker invoker = new ViewControllerInvoker(webContext, "redirect:/new",
+                org.springframework.http.HttpStatus.MOVED_PERMANENTLY);
+        WebServerHttpRequest req = requestWithContext();
+        WebServerHttpResponse resp = mock(WebServerHttpResponse.class);
+        when(resp.getHeaders()).thenReturn(new org.springframework.http.HttpHeaders());
+
+        invoker.invoke(new Object[] { req, resp });
+
+        verify(resp, org.mockito.Mockito.atLeastOnce()).setStatusCode(
+                org.springframework.http.HttpStatus.MOVED_PERMANENTLY);
+        verify(resp, org.mockito.Mockito.never()).setStatusCode(org.springframework.http.HttpStatus.FOUND);
+        verify(resp).setHandled();
+    }
+
+    @Test
+    void viewControllerInvoker_forward_delegatesToDispatcher() throws Throwable {
+        ViewControllerInvoker invoker = new ViewControllerInvoker(webContext, "forward:/view/target", null);
+        WebServerHttpRequest req = requestWithContext();
+        WebServerHttpResponse resp = mock(WebServerHttpResponse.class);
+        lenient().when(resp.getHeaders()).thenReturn(new org.springframework.http.HttpHeaders());
+        io.springperf.web.core.view.ForwardDispatcher dispatcher = mock(
+                io.springperf.web.core.view.ForwardDispatcher.class);
+        doReturn(dispatcher).when(webContext).getWebComponent(io.springperf.web.core.view.ForwardDispatcher.class);
+
+        invoker.invoke(new Object[] { req, resp });
+
+        verify(dispatcher).forward(eq("/view/target"), any(), eq(req), eq(resp));
+        verify(resp).setHandled();
+    }
+
+    @Test
     void viewControllerInvoker_viewName_unresolvable_throws() throws Throwable {
         ViewControllerInvoker invoker = new ViewControllerInvoker(webContext, "no-such-view", null);
         WebServerHttpRequest req = requestWithContext();
@@ -1257,5 +1338,19 @@ class WebMvcConfigurerBridgeTest {
 
         // 无 ViewResolver：解析失败应抛异常（交 ExceptionRegistry 转 500），而非静默 200
         assertThrows(IllegalArgumentException.class, () -> invoker.invoke(new Object[]{req, resp}));
+    }
+
+    @Test
+    void springViewResolverAdapter_componentName_isIdentityStableAndCollisionFree() {
+        org.springframework.web.servlet.ViewResolver first = mock(org.springframework.web.servlet.ViewResolver.class);
+        org.springframework.web.servlet.ViewResolver second = mock(org.springframework.web.servlet.ViewResolver.class);
+
+        String firstA = new io.springperf.web.support.mvc.view.SpringViewResolverAdapter(first, 0).getComponentName();
+        String firstB = new io.springperf.web.support.mvc.view.SpringViewResolverAdapter(first, 0).getComponentName();
+        String secondName = new io.springperf.web.support.mvc.view.SpringViewResolverAdapter(second, 0)
+                .getComponentName();
+
+        assertEquals(firstA, firstB, "同一 resolver 实例重复包装必须同名，容器才能去重");
+        assertNotEquals(firstA, secondName, "不同 resolver 实例不得因 identityHashCode 碰撞被误合并");
     }
 }

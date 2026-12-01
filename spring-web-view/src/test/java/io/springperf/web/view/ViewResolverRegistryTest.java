@@ -9,12 +9,21 @@ import io.springperf.web.core.mapping.PathMappingContext;
 import io.springperf.web.http.WebServerHttpRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.springframework.context.ApplicationContext;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.util.concurrent.ListenableFuture;
 import org.springframework.web.bind.annotation.ResponseBody;
+import org.springframework.web.context.request.async.DeferredResult;
+import org.springframework.web.context.request.async.WebAsyncTask;
 import org.springframework.web.method.HandlerMethod;
 
 import java.util.Collections;
 import java.util.Locale;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -75,6 +84,144 @@ class ViewResolverRegistryTest {
         WebServerHttpRequest req = mock(WebServerHttpRequest.class);
         when(req.getLocale()).thenReturn(Locale.US);
         return req;
+    }
+
+    @Test
+    void resolve_acceptHeader_prefersNegotiatedViewNameAndContentType() throws Exception {
+        registry.registerMediaTypeSuffix(MediaType.APPLICATION_JSON, "json");
+        ViewResolver resolver = mock(ViewResolver.class);
+        when(resolver.getComponentName()).thenReturn("negotiatedResolver");
+        registry.registerWebComponent(resolver);
+        registry.initWithWebContext(webContext);
+        registry.initComponentPhase1();
+
+        WebServerHttpRequest req = mockReq();
+        HttpHeaders headers = new HttpHeaders();
+        headers.setAccept(Collections.singletonList(MediaType.APPLICATION_JSON));
+        when(req.getHeaders()).thenReturn(headers);
+        View jsonView = mock(View.class);
+        when(resolver.resolveViewName(eq("home.json"), any(Locale.class), eq(req))).thenReturn(jsonView);
+
+        View resolved = registry.resolve("home", req);
+        assertNotNull(resolved);
+        assertEquals("application/json", resolved.getContentType(), "协商命中的视图应覆盖默认 Content-Type");
+        verify(resolver).resolveViewName(eq("home.json"), any(Locale.class), eq(req));
+    }
+
+    @Test
+    void resolve_multipleSuffixes_triesLowerQualityCandidateAfterHigherOneMisses() throws Exception {
+        registry.registerMediaTypeSuffix(MediaType.APPLICATION_JSON, "json");
+        registry.registerMediaTypeSuffix(MediaType.APPLICATION_XML, "xml");
+        ViewResolver resolver = enabledResolver("multiResolver");
+        registry.registerWebComponent(resolver);
+        registry.initWithWebContext(webContext);
+        registry.initComponentPhase1();
+
+        WebServerHttpRequest req = mockReq();
+        HttpHeaders headers = new HttpHeaders();
+        headers.setAccept(MediaType.parseMediaTypes("application/json;q=0.4,application/xml;q=0.9"));
+        when(req.getHeaders()).thenReturn(headers);
+        // xml 质量值更高先试且未命中，随后应回退到 json 候选
+        when(resolver.resolveViewName(eq("home.xml"), any(Locale.class), eq(req))).thenReturn(null);
+        View jsonView = mock(View.class);
+        when(resolver.resolveViewName(eq("home.json"), any(Locale.class), eq(req))).thenReturn(jsonView);
+
+        // 协商命中会被 NegotiatedView 包裹（覆盖 Content-Type），因此按 Content-Type 断言而非实例
+        View resolved = registry.resolve("home", req);
+        assertNotNull(resolved);
+        assertEquals("application/json", resolved.getContentType());
+        InOrder order = inOrder(resolver);
+        order.verify(resolver).resolveViewName(eq("home.xml"), any(Locale.class), eq(req));
+        order.verify(resolver).resolveViewName(eq("home.json"), any(Locale.class), eq(req));
+    }
+
+    @Test
+    void resolve_bestAcceptMatch_alignsWithSpringSpecificitySort() throws Exception {
+        registry.registerMediaTypeSuffix(MediaType.APPLICATION_JSON, "json");
+        registry.registerMediaTypeSuffix(MediaType.APPLICATION_XML, "xml");
+        ViewResolver resolver = enabledResolver("specificityResolver");
+        registry.registerWebComponent(resolver);
+        registry.initWithWebContext(webContext);
+        registry.initComponentPhase1();
+
+        WebServerHttpRequest req = mockReq();
+        HttpHeaders headers = new HttpHeaders();
+        // json 有两个变体：带 charset 的 q=0.3 与不带 charset 的 q=0.9。
+        // Spring 的 MediaType.sortBySpecificityAndQuality 会把后者排前面，bestAccept 必须同口径，
+        // 于是 json 候选(0.9) 排在 xml 候选(0.6) 前面。
+        headers.setAccept(MediaType
+                .parseMediaTypes("application/json;charset=UTF-8;q=0.3,application/json;q=0.9,application/xml;q=0.6"));
+        when(req.getHeaders()).thenReturn(headers);
+
+        when(resolver.resolveViewName(eq("home.json"), any(Locale.class), eq(req))).thenReturn(null);
+        View xmlView = mock(View.class);
+        when(resolver.resolveViewName(eq("home.xml"), any(Locale.class), eq(req))).thenReturn(xmlView);
+
+        View resolved = registry.resolve("home", req);
+        assertNotNull(resolved);
+        assertEquals("application/xml", resolved.getContentType());
+        InOrder order = inOrder(resolver);
+        order.verify(resolver).resolveViewName(eq("home.json"), any(Locale.class), eq(req));
+        order.verify(resolver).resolveViewName(eq("home.xml"), any(Locale.class), eq(req));
+    }
+
+    @Test
+    void resolve_browserAcceptWithWildcard_doesNotSelectJsonView() throws Exception {
+        registry.registerMediaTypeSuffix(MediaType.APPLICATION_JSON, "json");
+        ViewResolver resolver = enabledResolver("browserResolver");
+        registry.registerWebComponent(resolver);
+        registry.initWithWebContext(webContext);
+        registry.initComponentPhase1();
+
+        WebServerHttpRequest req = mockReq();
+        HttpHeaders headers = new HttpHeaders();
+        headers.setAccept(MediaType
+                .parseMediaTypes("text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,*/*;q=0.8"));
+        when(req.getHeaders()).thenReturn(headers);
+        View htmlView = mock(View.class);
+        when(resolver.resolveViewName(eq("home"), any(Locale.class), eq(req))).thenReturn(htmlView);
+        when(resolver.resolveViewName(eq("home.json"), any(Locale.class), eq(req))).thenReturn(mock(View.class));
+
+        assertSame(htmlView, registry.resolve("home", req), "浏览器 Accept 中的 */* 不得把普通页面协商成 home.json");
+        verify(resolver, never()).resolveViewName(eq("home.json"), any(), any());
+    }
+
+    @Test
+    void resolve_acceptWithZeroQuality_doesNotSelectJsonView() throws Exception {
+        registry.registerMediaTypeSuffix(MediaType.APPLICATION_JSON, "json");
+        ViewResolver resolver = enabledResolver("q0Resolver");
+        registry.registerWebComponent(resolver);
+        registry.initWithWebContext(webContext);
+        registry.initComponentPhase1();
+
+        WebServerHttpRequest req = mockReq();
+        HttpHeaders headers = new HttpHeaders();
+        headers.setAccept(MediaType.parseMediaTypes("application/json;q=0,text/html"));
+        when(req.getHeaders()).thenReturn(headers);
+        View htmlView = mock(View.class);
+        when(resolver.resolveViewName(eq("home"), any(Locale.class), eq(req))).thenReturn(htmlView);
+        when(resolver.resolveViewName(eq("home.json"), any(Locale.class), eq(req))).thenReturn(mock(View.class));
+
+        assertSame(htmlView, registry.resolve("home", req), "q=0 表示客户端明确拒绝该表示");
+        verify(resolver, never()).resolveViewName(eq("home.json"), any(), any());
+    }
+
+    @Test
+    void resolve_explicitHtmlQ0_doesNotFallBackToRawView() throws Exception {
+        registry.registerMediaTypeSuffix(MediaType.APPLICATION_JSON, "json");
+        ViewResolver resolver = enabledResolver("q0RawResolver");
+        registry.registerWebComponent(resolver);
+        registry.initWithWebContext(webContext);
+        registry.initComponentPhase1();
+
+        WebServerHttpRequest req = mockReq();
+        HttpHeaders headers = new HttpHeaders();
+        headers.setAccept(MediaType.parseMediaTypes("text/html;q=0,application/json;q=0.5"));
+        when(req.getHeaders()).thenReturn(headers);
+        when(resolver.resolveViewName(eq("home"), any(Locale.class), eq(req))).thenReturn(mock(View.class));
+
+        assertNull(registry.resolve("home", req), "text/html;q=0 时不得用原始 HTML 视图兜底");
+        verify(resolver, never()).resolveViewName(eq("home"), any(), any());
     }
 
     /** mock 的布尔默认值是 false，启动期相关用例必须显式桩 isEnabled，否则整段检测逻辑不会被执行。 */
@@ -149,6 +296,44 @@ class ViewResolverRegistryTest {
         assertSame(cause, ex.getCause(), "模板语法错误等根因必须保留");
         assertTrue(ex.getMessage().contains("home"));
         verify(r2, never()).resolveViewName(any(), any(), any());
+    }
+
+    @Test
+    void resolve_withoutNegotiationConfig_doesNotReadAcceptHeader() throws Exception {
+        ViewResolver resolver = enabledResolver("noNegotiation");
+        registry.registerWebComponent(resolver);
+        registry.initWithWebContext(webContext);
+        registry.initComponentPhase1();
+
+        WebServerHttpRequest req = mock(WebServerHttpRequest.class);
+        when(req.getLocale()).thenReturn(Locale.US);
+        HttpHeaders headers = spy(new HttpHeaders());
+        when(req.getHeaders()).thenReturn(headers);
+
+        View view = mock(View.class);
+        when(resolver.resolveViewName("home", Locale.US, req)).thenReturn(view);
+
+        assertSame(view, registry.resolve("home", req));
+        // 未配置媒体类型后缀时不应在视图热路径上解析 Accept
+        verify(headers, never()).getAccept();
+    }
+
+    @Test
+    void resolve_withoutNegotiationConfig_htmlQ0_stillResolvesRawView() throws Exception {
+        ViewResolver resolver = enabledResolver("noNegotiationQ0");
+        registry.registerWebComponent(resolver);
+        registry.initWithWebContext(webContext);
+        registry.initComponentPhase1();
+
+        WebServerHttpRequest req = mockReq();
+        HttpHeaders headers = new HttpHeaders();
+        headers.setAccept(MediaType.parseMediaTypes("text/html;q=0"));
+        when(req.getHeaders()).thenReturn(headers);
+
+        View htmlView = mock(View.class);
+        when(resolver.resolveViewName(eq("home"), any(Locale.class), eq(req))).thenReturn(htmlView);
+
+        assertSame(htmlView, registry.resolve("home", req), "未配置协商时不应因 text/html;q=0 让原本可解析的视图变成 500");
     }
 
     @Test
@@ -299,6 +484,65 @@ class ViewResolverRegistryTest {
         assertDoesNotThrow(reg::initComponentPhase3);
         verify(disabledProps, atLeastOnce()).getBoolean(PropertiesConstant.CHECK_ON_STARTUP, true);
         verify(mappings, never()).getMappingContextList();
+    }
+
+    @Test
+    void isViewNameMethod_syncAndAsyncString_areViewMethods() throws Exception {
+        class Controller {
+            public String sync() {
+                return "home";
+            }
+
+            public DeferredResult<String> deferred() {
+                return null;
+            }
+
+            public Callable<String> callable() {
+                return null;
+            }
+
+            public CompletionStage<String> stage() {
+                return null;
+            }
+
+            public CompletableFuture<String> future() {
+                return null;
+            }
+
+            public WebAsyncTask<String> asyncTask() {
+                return null;
+            }
+
+            public ListenableFuture<String> listenable() {
+                return null;
+            }
+
+            public DeferredResult<Integer> deferredNonString() {
+                return null;
+            }
+
+            public DeferredResult rawDeferred() {
+                return null;
+            }
+
+            public int primitive() {
+                return 1;
+            }
+        }
+
+        assertTrue(ViewResolverRegistry.isViewNameMethod(Controller.class.getMethod("sync")));
+        assertTrue(ViewResolverRegistry.isViewNameMethod(Controller.class.getMethod("deferred")));
+        assertTrue(ViewResolverRegistry.isViewNameMethod(Controller.class.getMethod("callable")));
+        assertTrue(ViewResolverRegistry.isViewNameMethod(Controller.class.getMethod("stage")));
+        assertTrue(ViewResolverRegistry.isViewNameMethod(Controller.class.getMethod("future")));
+        assertTrue(ViewResolverRegistry.isViewNameMethod(Controller.class.getMethod("asyncTask")));
+        assertTrue(ViewResolverRegistry.isViewNameMethod(Controller.class.getMethod("listenable")));
+
+        assertFalse(ViewResolverRegistry.isViewNameMethod(Controller.class.getMethod("deferredNonString")),
+                "异步内层泛型不是 String 时不得当作视图方法");
+        assertFalse(ViewResolverRegistry.isViewNameMethod(Controller.class.getMethod("rawDeferred")),
+                "异步泛型无法解析为 String 时不得当作视图方法");
+        assertFalse(ViewResolverRegistry.isViewNameMethod(Controller.class.getMethod("primitive")));
     }
 
     @Test

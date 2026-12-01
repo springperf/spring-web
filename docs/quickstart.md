@@ -244,11 +244,10 @@ public ResourceHandlerRegistration resourceHandlerRegistration() {
 
 | Spring MVC 写法 | 本框架行为 | 调整方案 |
 |----------------|-----------|---------|
-| `forward:` 前缀 | 不支持 | 改 `redirect:` 或直接返回视图 |
+| `forward:` 前缀 | 支持（需 `spring-web-servlet`） | 引入 `spring-web-servlet` |
 | Thymeleaf `#session` / `#request` | 不可用 | 改用 model 属性 |
-| `redirect:/orders/{id}` 路径变量模板 | 不支持 | 显式拼接 query |
 
-**以下能力已对齐，无需改动**：`@ModelAttribute` 参数绑定自动入 model、`@ControllerAdvice @ModelAttribute` 提供者、`@PathVariable` 自动入 model、`BindingResult` 自动入 model、局部 `@ModelAttribute` 方法、`redirect:` 前缀。
+**以下能力已对齐，无需改动**：`@ModelAttribute` 参数绑定自动入 model、`@ControllerAdvice @ModelAttribute` 提供者、`@PathVariable` 自动入 model、`BindingResult` 自动入 model、局部 `@ModelAttribute` 方法、`redirect:` 前缀、`redirect:/orders/{id}` 路径变量模板。
 
 > 完整差异清单见 [视图渲染文档](view.md#七与-spring-mvc-的差异)。
 

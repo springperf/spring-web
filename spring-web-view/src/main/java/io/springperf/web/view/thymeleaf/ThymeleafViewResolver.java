@@ -17,6 +17,7 @@ import org.thymeleaf.context.Context;
 import org.thymeleaf.context.IContext;
 import org.thymeleaf.templatemode.TemplateMode;
 import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
+import org.thymeleaf.util.ContentTypeUtils;
 
 import java.io.Writer;
 import java.nio.charset.Charset;
@@ -80,7 +81,10 @@ public class ThymeleafViewResolver extends BaseWebComponent implements ViewResol
         }
         ClassLoaderTemplateResolver templateResolver = new ClassLoaderTemplateResolver();
         templateResolver.setPrefix(prefix);
-        templateResolver.setSuffix(suffix);
+        // suffix 完全由框架侧的 resolveResourceName 决定，引擎侧置空，避免二次拼接。
+        // 若这里也配 suffix，非标准扩展名（如 .tpl）会被 Thymeleaf 判定为「无识别扩展名」再拼一次，
+        // 造成存在性检查命中 home.tpl、实际渲染却找 home.tpl.tpl 的不一致。
+        templateResolver.setSuffix("");
         templateResolver.setTemplateMode(templateMode);
         templateResolver.setCacheable(cacheable);
         if (cacheTtlMs > 0) {
@@ -113,14 +117,26 @@ public class ThymeleafViewResolver extends BaseWebComponent implements ViewResol
             return null;
         }
         return viewCache.resolve(viewName, name -> {
-            String fullPath = prefix + ViewProperties.withSuffix(name, suffix);
-            if (!new ClassPathResource(fullPath).exists()) {
+            String resourceName = resolveResourceName(name);
+            if (!new ClassPathResource(prefix + resourceName).exists()) {
                 return null;
             }
-            // TemplateEngine 的 resolver 会再拼一次 suffix，因此这里必须传去掉后缀的纯模板名；
+            // 传已确定扩展名的资源名：引擎遇到可识别扩展名不会再拼 suffix，检查与渲染必然指向同一文件；
             // 2.7.x 保留按 spring.thymeleaf.encoding 决定响应字符集，故继续把 encoding 传入 View。
-            return new ThymeleafView(templateEngine, ViewProperties.withoutSuffix(name, suffix), encoding, this);
+            return new ThymeleafView(templateEngine, resourceName, encoding, this);
         });
+    }
+
+    /**
+     * 算出完整资源名：视图名已带可识别扩展名时原样使用，否则补配置后缀。可识别扩展名集合取自 Thymeleaf 自身的
+     * {@link ContentTypeUtils#hasRecognizedFileExtension}，不重复维护，避免升级后两套口径漂移。
+     * <p>
+     * 引擎侧 suffix 已置空，这里返回的名字就是最终资源名，存在性检查与实际渲染必然指向同一文件。
+     * </p>
+     */
+    private String resolveResourceName(String viewName) {
+        return ContentTypeUtils.hasRecognizedFileExtension(viewName) ? viewName
+                : ViewProperties.withSuffix(viewName, suffix);
     }
 
     @Override

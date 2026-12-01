@@ -7,6 +7,7 @@ import io.springperf.web.core.mapping.match.Matcher;
 import io.springperf.web.core.model.ModelContext;
 import io.springperf.web.http.WebServerHttpRequest;
 import io.springperf.web.http.WebServerHttpResponse;
+import io.springperf.web.view.ForwardView;
 import io.springperf.web.view.RedirectView;
 import io.springperf.web.view.View;
 import io.springperf.web.view.ViewResolverRegistry;
@@ -24,17 +25,17 @@ import java.util.List;
  * 视图控制器的 {@link CustomInvoker}：把 {@code addViewController}/
  * {@code addRedirectViewController}/{@code addStatusController} 注册项路由为三种行为——
  * <ul>
- *   <li><b>viewName</b>：经 {@link ViewResolverRegistry} 解析并渲染（缺 resolver 时 500，与
- *       视图方法返回不可解析视图名一致）</li>
- *   <li><b>redirect</b>：{@link RedirectView}（302 + Location，自动拼 context-path 与 model query）</li>
- *   <li><b>status</b>：仅设置状态码</li>
+ * <li><b>viewName</b>：经 {@link ViewResolverRegistry} 解析并渲染（缺 resolver 时 500，与 视图方法返回不可解析视图名一致）</li>
+ * <li><b>redirect</b>：{@link RedirectView}（302 + Location，自动拼 context-path 与 model query）</li>
+ * <li><b>forward</b>：{@link ForwardView}（交给 Servlet 桥接层重新派发到目标路径）</li>
+ * <li><b>status</b>：仅设置状态码</li>
  * </ul>
  * viewName 与 status 可组合（先设状态再渲染，如 200 + 指定视图）。
  */
 public class ViewControllerInvoker implements CustomInvoker {
 
-    public static final Method HANDLE_METHOD = ReflectionUtils.findMethod(
-            ViewControllerInvoker.class, "handle", WebServerHttpRequest.class, WebServerHttpResponse.class);
+    public static final Method HANDLE_METHOD = ReflectionUtils.findMethod(ViewControllerInvoker.class, "handle",
+            WebServerHttpRequest.class, WebServerHttpResponse.class);
 
     private final String viewName;
     private final HttpStatus statusCode;
@@ -42,8 +43,7 @@ public class ViewControllerInvoker implements CustomInvoker {
     private volatile ViewResolverRegistry viewResolverRegistry;
 
     ViewControllerInvoker(WebContext webContext, String viewName, HttpStatus statusCode) {
-        Assert.isTrue(viewName != null || statusCode != null,
-                "ViewController requires a viewName or a statusCode");
+        Assert.isTrue(viewName != null || statusCode != null, "ViewController requires a viewName or a statusCode");
         this.webContext = webContext;
         this.viewName = viewName;
         this.statusCode = statusCode;
@@ -78,13 +78,16 @@ public class ViewControllerInvoker implements CustomInvoker {
 
     private View resolveView(String name, WebServerHttpRequest req, WebServerHttpResponse resp) {
         if (name.startsWith("redirect:")) {
-            return new RedirectView(name.substring("redirect:".length()));
+            // 把 setStatusCode 指定的 301/307 传进 RedirectView，否则 render() 会把它覆盖回默认 302
+            return new RedirectView(name.substring("redirect:".length()), statusCode);
+        }
+        if (name.startsWith("forward:")) {
+            return new ForwardView(name.substring("forward:".length()));
         }
         ViewResolverRegistry registry = this.viewResolverRegistry;
         if (registry == null) {
             // getWebComponentWithDefault 缺失时注册并返回（幂等），与 ThymeleafViewResolver 同模式
-            registry = webContext.getWebComponentWithDefault(ViewResolverRegistry.class,
-                    new ViewResolverRegistry());
+            registry = webContext.getWebComponentWithDefault(ViewResolverRegistry.class, new ViewResolverRegistry());
             this.viewResolverRegistry = registry;
         }
         return registry.resolve(name, req);
@@ -98,7 +101,7 @@ public class ViewControllerInvoker implements CustomInvoker {
     /** 视图控制器仅响应 GET（HEAD 由 HttpMethodMatcher 自动映射，对齐 ResourceRequestHandler）。 */
     @Override
     public List<Matcher> getMatchers() {
-        return Arrays.asList(new HttpMethodMatcher(new HttpMethod[]{HttpMethod.GET}));
+        return Arrays.asList(new HttpMethodMatcher(new HttpMethod[] { HttpMethod.GET }));
     }
 
     @Override
@@ -106,7 +109,7 @@ public class ViewControllerInvoker implements CustomInvoker {
         return "ViewController";
     }
 
-    /** 供测试：当前关联的 ViewResolverRegistry。 */
+    /** 仅供测试：当前关联的 ViewResolverRegistry（包可见，不进公开 API）。 */
     ViewResolverRegistry getViewResolverRegistryForTest() {
         return viewResolverRegistry;
     }

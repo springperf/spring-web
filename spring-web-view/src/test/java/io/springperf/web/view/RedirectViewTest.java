@@ -2,13 +2,14 @@ package io.springperf.web.view;
 
 import io.springperf.web.context.ApplicationProperties;
 import io.springperf.web.context.WebContext;
+import io.springperf.web.core.mapping.route.PathPatternRouter;
+import io.springperf.web.http.RequestContext;
 import io.springperf.web.http.WebServerHttpRequest;
 import io.springperf.web.http.WebServerHttpResponse;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 
-import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -106,8 +107,7 @@ class RedirectViewTest {
         model.put("page", 2);
         model.put("flag", true);
         view.render(model, mockReq(""), resp);
-        assertEquals("/search?q=hello+world&page=2&flag=true",
-                resp.getHeaders().getFirst(HttpHeaders.LOCATION));
+        assertEquals("/search?q=hello%20world&page=2&flag=true", resp.getHeaders().getFirst(HttpHeaders.LOCATION));
     }
 
     @Test
@@ -122,14 +122,15 @@ class RedirectViewTest {
     }
 
     @Test
-    void render_modelComplexType_skipped() throws Exception {
+    void render_modelNonScalarValue_serializedAsToString() throws Exception {
+        // 只有 null 会被跳过：redirect 的 query 由 model 全量派生，静默丢弃非标量值会让调用方难以定位
         RedirectView view = new RedirectView("/x");
         WebServerHttpResponse resp = mockResp();
         Map<String, Object> model = new LinkedHashMap<>();
-        model.put("obj", new Object());
-        model.put("list", Arrays.asList(1, 2));
+        model.put("amount", new java.math.BigDecimal("10.50"));
+        model.put("missing", null);
         view.render(model, mockReq(""), resp);
-        assertEquals("/x", resp.getHeaders().getFirst(HttpHeaders.LOCATION));
+        assertEquals("/x?amount=10.50", resp.getHeaders().getFirst(HttpHeaders.LOCATION));
     }
 
     @Test
@@ -139,7 +140,8 @@ class RedirectViewTest {
         Map<String, Object> model = new LinkedHashMap<>();
         model.put("k e y", "v&a=b/c");
         view.render(model, mockReq(""), resp);
-        assertEquals("/x?k+e+y=v%26a%3Db%2Fc", resp.getHeaders().getFirst(HttpHeaders.LOCATION));
+        // QUERY_PARAM 编码：& 与 = 必须转义（否则值会被拆成新参数），/ 与 ? 属于查询字符集内不转义
+        assertEquals("/x?k%20e%20y=v%26a%3Db/c", resp.getHeaders().getFirst(HttpHeaders.LOCATION));
     }
 
     @Test
@@ -193,8 +195,7 @@ class RedirectViewTest {
         RedirectView view = new RedirectView("http://evil.com/path");
         WebServerHttpResponse resp = mockResp();
         WebServerHttpRequest req = mockReq("", "trusted.example.com");
-        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
-                () -> view.render(null, req, resp));
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> view.render(null, req, resp));
         assertTrue(ex.getMessage().contains(ViewProperties.REDIRECT_HOSTS));
     }
 
@@ -203,10 +204,9 @@ class RedirectViewTest {
         RedirectView view = new RedirectView("//evil.com/path");
         WebServerHttpResponse resp = mockResp();
         WebServerHttpRequest req = mockReq("", "trusted.example.com");
-        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
-                () -> view.render(null, req, resp), "//host 也必须受白名单约束");
-        assertTrue(ex.getMessage().contains(ViewProperties.REDIRECT_HOSTS),
-                "必须是白名单拒绝，而不是别的 IAE: " + ex.getMessage());
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> view.render(null, req, resp),
+                "//host 也必须受白名单约束");
+        assertTrue(ex.getMessage().contains(ViewProperties.REDIRECT_HOSTS), "必须是白名单拒绝，而不是别的 IAE: " + ex.getMessage());
     }
 
     @Test
@@ -215,10 +215,8 @@ class RedirectViewTest {
         RedirectView view = new RedirectView("https://trusted.example.com@evil.com/path");
         WebServerHttpResponse resp = mockResp();
         WebServerHttpRequest req = mockReq("", "trusted.example.com");
-        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
-                () -> view.render(null, req, resp));
-        assertTrue(ex.getMessage().contains(ViewProperties.REDIRECT_HOSTS),
-                "必须是白名单拒绝，而不是别的 IAE: " + ex.getMessage());
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> view.render(null, req, resp));
+        assertTrue(ex.getMessage().contains(ViewProperties.REDIRECT_HOSTS), "必须是白名单拒绝，而不是别的 IAE: " + ex.getMessage());
     }
 
     @Test
@@ -227,8 +225,7 @@ class RedirectViewTest {
         RedirectView view = new RedirectView("http://[invalid/path");
         WebServerHttpResponse resp = mockResp();
         WebServerHttpRequest req = mockReq("", "trusted.example.com");
-        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
-                () -> view.render(null, req, resp));
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> view.render(null, req, resp));
         assertTrue(ex.getMessage().contains(ViewProperties.REDIRECT_HOSTS),
                 "必须是白名单拒绝，而不是 URI 解析异常直接冒泡: " + ex.getMessage());
     }
@@ -298,5 +295,95 @@ class RedirectViewTest {
         // 结果必须是「拒绝」而不是「当作未配置放行」——失败方向要朝安全的一侧关。
         RedirectView view = new RedirectView("https://any.example.com/path");
         assertThrows(IllegalArgumentException.class, () -> view.render(null, mockReq("", "\u2003"), mockResp()));
+    }
+
+    // ==================== fragment 与 query 拼接 ====================
+
+    @Test
+    void render_fragmentTarget_appendsQueryBeforeFragment() throws Exception {
+        RedirectView view = new RedirectView("/page#section");
+        WebServerHttpResponse resp = mockResp();
+        view.render(java.util.Collections.singletonMap("a", "1"), mockReq(""), resp);
+        assertEquals("/page?a=1#section", resp.getHeaders().getFirst(HttpHeaders.LOCATION),
+                "query 必须在 fragment 之前，否则浏览器不会把参数发给服务器");
+    }
+
+    @Test
+    void render_fragmentContainingQuestionMark_doesNotTreatAsExistingQuery() throws Exception {
+        // fragment 里的 '?' 不是 query 分隔符；拼 model 参数时仍应使用 '?'
+        RedirectView view = new RedirectView("/page#frag?x=1");
+        WebServerHttpResponse resp = mockResp();
+        view.render(java.util.Collections.singletonMap("a", "1"), mockReq(""), resp);
+        assertEquals("/page?a=1#frag?x=1", resp.getHeaders().getFirst(HttpHeaders.LOCATION));
+    }
+
+    @Test
+    void render_existingQueryWithFragment_appendsWithAmpersandBeforeFragment() throws Exception {
+        RedirectView view = new RedirectView("/page?q=0#section");
+        WebServerHttpResponse resp = mockResp();
+        view.render(java.util.Collections.singletonMap("a", "1"), mockReq(""), resp);
+        assertEquals("/page?q=0&a=1#section", resp.getHeaders().getFirst(HttpHeaders.LOCATION));
+    }
+
+    // ==================== URI 模板变量展开 ====================
+
+    @Test
+    void render_uriTemplateFromModel_expandsAndDoesNotRepeatInQuery() throws Exception {
+        RedirectView view = new RedirectView("/orders/{id}");
+        WebServerHttpResponse resp = mockResp();
+        Map<String, Object> model = new LinkedHashMap<>();
+        model.put("id", 42L);
+        model.put("q", "hello world");
+        view.render(model, mockReq(""), resp);
+        assertEquals("/orders/42?q=hello%20world", resp.getHeaders().getFirst(HttpHeaders.LOCATION),
+                "已用于展开的变量不能再以 query 形式重复出现");
+    }
+
+    @Test
+    void render_uriTemplateValue_isPathSegmentEncoded() throws Exception {
+        RedirectView view = new RedirectView("/orders/{id}");
+        WebServerHttpResponse resp = mockResp();
+        view.render(java.util.Collections.singletonMap("id", "a/b c"), mockReq(""), resp);
+        assertEquals("/orders/a%2Fb%20c", resp.getHeaders().getFirst(HttpHeaders.LOCATION),
+                "路径变量必须按 path segment 编码，不能把 / 当成新路径段");
+    }
+
+    @Test
+    void render_uriTemplateInQuery_isQueryParamEncoded() throws Exception {
+        RedirectView view = new RedirectView("/search?q={q}");
+        WebServerHttpResponse resp = mockResp();
+        view.render(java.util.Collections.singletonMap("q", "a&b=c d"), mockReq(""), resp);
+
+        assertEquals("/search?q=a%26b%3Dc%20d", resp.getHeaders().getFirst(HttpHeaders.LOCATION),
+                "query 位置的变量必须按 QUERY_PARAM 编码，& 与 = 不能被当成参数分隔符");
+    }
+
+    @Test
+    void render_uriTemplateFromPathVariable_whenModelHasNoValue() throws Exception {
+        RedirectView view = new RedirectView("/orders/{id}");
+        WebServerHttpRequest req = mockReq("");
+        RequestContext ctx = mock(RequestContext.class);
+        when(ctx.getAttribute(PathPatternRouter.URI_VARIABLE_MAP_ATTRIBUTE)).thenReturn(java.util.Collections.singletonMap("id", "77"));
+        when(req.getRequestContext()).thenReturn(ctx);
+        WebServerHttpResponse resp = mockResp();
+        view.render(null, req, resp);
+        assertEquals("/orders/77", resp.getHeaders().getFirst(HttpHeaders.LOCATION));
+    }
+
+    @Test
+    void render_uriTemplateUnknownVariable_isLeftAsIs() throws Exception {
+        RedirectView view = new RedirectView("/orders/{missing}");
+        WebServerHttpResponse resp = mockResp();
+        view.render(java.util.Collections.singletonMap("q", "1"), mockReq(""), resp);
+        assertEquals("/orders/{missing}?q=1", resp.getHeaders().getFirst(HttpHeaders.LOCATION));
+    }
+
+    @Test
+    void render_uriTemplateExternalHost_isCheckedAfterExpansion() {
+        RedirectView view = new RedirectView("https://{host}/path");
+        WebServerHttpRequest req = mockReq("", "trusted.example.com");
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> view.render(java.util.Collections.singletonMap("host", "evil.com"), req, mockResp()));
+        assertTrue(ex.getMessage().contains(ViewProperties.REDIRECT_HOSTS), "展开后的 host 也必须过白名单，不能让模板变量绕过校验");
     }
 }

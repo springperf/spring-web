@@ -11,6 +11,8 @@ import io.springperf.web.http.RequestAttribute;
 import io.springperf.web.http.RequestContext;
 import io.springperf.web.http.WebServerHttpRequest;
 import io.springperf.web.http.WebServerHttpResponse;
+import io.springperf.web.core.view.ForwardDispatcher;
+import io.springperf.web.view.ForwardView;
 import io.springperf.web.view.RedirectView;
 import io.springperf.web.view.View;
 import io.springperf.web.view.ViewProperties;
@@ -208,6 +210,45 @@ class ViewReturnValueResolverTest {
     }
 
     @Test
+    void resolveView_forwardReusesCachedInstance() {
+        ViewReturnValueResolver resolver = new ViewReturnValueResolver();
+
+        View first = resolver.resolveView("forward:/view/target", null, null);
+        View second = resolver.resolveView("forward:/view/target", null, null);
+        View other = resolver.resolveView("forward:/view/other", null, null);
+
+        assertSame(first, second, "相同 forward 视图名应复用同一个 ForwardView");
+        assertNotSame(first, other, "不同 forward 目标不能串用缓存");
+        assertEquals("/view/target", ((ForwardView) first).getForwardPath());
+    }
+
+    @Test
+    void resolveReturnValue_forward_delegatesWithoutContentType() throws Exception {
+        ViewReturnValueResolver resolver = buildResolver();
+        ForwardDispatcher dispatcher = mock(ForwardDispatcher.class);
+        when(webContext.getWebComponent(ForwardDispatcher.class)).thenReturn(dispatcher);
+        WebServerHttpRequest req = mock(WebServerHttpRequest.class);
+        WebServerHttpResponse resp = mock(WebServerHttpResponse.class);
+        RequestContext ctx = mock(RequestContext.class);
+        HttpHeaders headers = new HttpHeaders();
+        when(req.getRequestContext()).thenReturn(ctx);
+        Map<RequestAttribute<?>, Object> attrs = new HashMap<>();
+        when(ctx.getAttribute(any(RequestAttribute.class))).thenAnswer(inv -> attrs.get(inv.getArgument(0)));
+        doAnswer(inv -> {
+            attrs.put(inv.getArgument(0), inv.getArgument(1));
+            return null;
+        }).when(ctx).setAttribute(any(RequestAttribute.class), any());
+        when(resp.getHeaders()).thenReturn(headers);
+        when(req.getWebContext()).thenReturn(webContext);
+
+        resolver.resolveReturnValue("forward:/view/target", null, req, resp);
+
+        verify(dispatcher).forward(eq("/view/target"), any(), eq(req), eq(resp));
+        verify(resp).setHandled();
+        assertNull(headers.getFirst(HttpHeaders.CONTENT_TYPE), "forward 自身无响应体，不应设置 Content-Type");
+    }
+
+    @Test
     void resolveReturnValue_plainView_renders() throws Exception {
         ViewReturnValueResolver resolver = buildResolver();
         WebServerHttpRequest req = mock(WebServerHttpRequest.class);
@@ -346,6 +387,46 @@ class ViewReturnValueResolverTest {
         assertEquals(Boolean.TRUE, view.get(viewNameKey()));
         assertNull(json.get(viewNameKey()), "@ResponseBody 方法不得被标记为视图方法");
         assertNull(nonString.get(viewNameKey()), "非 String 返回值不得被标记为视图方法");
+    }
+
+    @Test
+    void initComponentPhase2_marksAsyncStringViewMethods() throws Exception {
+        class Controller {
+            public java.util.concurrent.CompletableFuture<String> asyncView() {
+                return null;
+            }
+
+            @ResponseBody
+            public java.util.concurrent.CompletableFuture<String> asyncApi() {
+                return null;
+            }
+
+            public java.util.concurrent.CompletableFuture<Integer> asyncNonString() {
+                return null;
+            }
+        }
+        PathMappingContext async = new PathMappingContext(
+                new HandlerMethod(new Controller(), Controller.class.getMethod("asyncView")), Collections.emptyList(),
+                "/async-view");
+        PathMappingContext asyncJson = new PathMappingContext(
+                new HandlerMethod(new Controller(), Controller.class.getMethod("asyncApi")), Collections.emptyList(),
+                "/async-api");
+        PathMappingContext asyncNonString = new PathMappingContext(
+                new HandlerMethod(new Controller(), Controller.class.getMethod("asyncNonString")),
+                Collections.emptyList(), "/async-non-string");
+        when(mappingRegistry.getMappingContextList()).thenReturn(java.util.Arrays.asList(async, asyncJson, asyncNonString));
+        when(webContext.getWebComponent(MappingRegistry.class)).thenReturn(mappingRegistry);
+        when(webContext.getWebComponentWithDefault(eq(ViewResolverRegistry.class), any()))
+                .thenReturn(viewResolverRegistry);
+        when(viewResolverRegistry.hasViewResolvers()).thenReturn(true);
+
+        ViewReturnValueResolver resolver = new ViewReturnValueResolver();
+        resolver.initWithWebContext(webContext);
+        assertDoesNotThrow(resolver::initComponentPhase2);
+
+        assertEquals(Boolean.TRUE, async.get(viewNameKey()), "异步内层泛型为 String 的方法必须标记，否则重放的视图名会退化成文本 200");
+        assertNull(asyncJson.get(viewNameKey()), "@ResponseBody 异步方法不得被标记为视图方法");
+        assertNull(asyncNonString.get(viewNameKey()), "异步内层泛型非 String 不得被标记为视图方法");
     }
 
     @Test
