@@ -66,10 +66,6 @@ public class DynamicFilterRegistration implements FilterRegistration.Dynamic {
         this.registrationOrder = registrationOrder;
     }
 
-    DynamicFilterRegistration(String name, Filter filter, PerfServletContext servletContext) {
-        this(name, filter, servletContext, 0L);
-    }
-
     @Override
     public void addMappingForUrlPatterns(EnumSet<DispatcherType> dispatcherTypes, boolean isMatchAfter,
             String... urlPatterns) {

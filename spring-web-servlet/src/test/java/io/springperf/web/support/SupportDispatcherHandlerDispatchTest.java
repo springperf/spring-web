@@ -5,6 +5,7 @@ import io.springperf.web.core.arg.ArgumentResolverRegistry;
 import io.springperf.web.core.async.AsyncSupportRegistry;
 import io.springperf.web.core.cors.CorsRegistry;
 import io.springperf.web.core.exception.ExceptionRegistry;
+import io.springperf.web.core.filter.DispatcherType;
 import io.springperf.web.core.filter.WebFilterRegistry;
 import io.springperf.web.core.interceptor.InterceptorRegistry;
 import io.springperf.web.core.mapping.MappingRegistry;
@@ -13,6 +14,7 @@ import io.springperf.web.core.mapping.PathMappingContext;
 import io.springperf.web.core.metrics.WebMetrics;
 import io.springperf.web.core.pool.BizPoolRegistry;
 import io.springperf.web.core.retval.ReturnValueResolverRegistry;
+import io.springperf.web.http.RequestAttribute;
 import io.springperf.web.http.RequestContext;
 import io.springperf.web.http.WebServerHttpRequest;
 import io.springperf.web.http.WebServerHttpResponse;
@@ -27,6 +29,9 @@ import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
+
+import java.util.HashMap;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -150,6 +155,70 @@ class SupportDispatcherHandlerDispatchTest {
         verify(interceptorRegistry).postHandle(isA(ForwardWebServerHttpRequest.class), same(resp), any());
         verify(interceptorRegistry).afterCompletion(isA(ForwardWebServerHttpRequest.class), same(resp), any());
         assertNull(RequestContextHolder.getRequestAttributes());
+    }
+
+    /** 真实 MappingRegistry.mapping() 会把结果写入请求属性，mock 必须用相同副作用才能覆盖恢复逻辑。 */
+    private void stubMappingResultStorage(MappingResult target) {
+        Map<RequestAttribute<?>, Object> attributes = new HashMap<>();
+        doAnswer(inv -> attributes.get(inv.getArgument(0))).when(requestContext)
+                .getAttribute(any(RequestAttribute.class));
+        doAnswer(inv -> {
+            attributes.put(inv.getArgument(0), inv.getArgument(1));
+            return null;
+        }).when(requestContext).setAttribute(any(RequestAttribute.class), any());
+        doAnswer(inv -> {
+            MappingResult.set((WebServerHttpRequest) inv.getArgument(0), target);
+            return target;
+        }).when(mappingRegistry).mapping(any());
+    }
+
+    private void stubSuccessfulDispatch() throws Throwable {
+        when(corsRegistry.corsHandle(any(), any())).thenReturn(false);
+        when(interceptorRegistry.preHandle(any(), any())).thenReturn(true);
+        when(argumentResolverRegistry.resolveArguments(any(), any(), any())).thenReturn(new Object[0]);
+    }
+
+    @Test
+    void forward_restoresOuterMappingResult() throws Throwable {
+        resetThreadLocals();
+        MappingResult outer = MappingResult.matched(mock(PathMappingContext.class));
+        stubMappingResultStorage(MappingResult.matched(pathContext));
+        MappingResult.set(req, outer);
+        when(pathContext.getPathRule()).thenReturn("/target");
+        stubSuccessfulDispatch();
+
+        handler.forward(req, resp, "/target");
+
+        assertSame(outer, MappingResult.get(req), "forward 结束后外层请求的 MappingResult 不应被目标映射覆盖");
+    }
+
+    @Test
+    void include_restoresOuterMappingResult() throws Throwable {
+        resetThreadLocals();
+        MappingResult outer = MappingResult.matched(mock(PathMappingContext.class));
+        stubMappingResultStorage(MappingResult.matched(pathContext));
+        MappingResult.set(req, outer);
+        when(pathContext.getPathRule()).thenReturn("/fragment");
+        when(pathContext.invoke(any(), any(), any())).thenReturn("fragment");
+        stubSuccessfulDispatch();
+
+        handler.include(req, resp, "/fragment");
+
+        assertSame(outer, MappingResult.get(req), "include 结束后外层请求的 MappingResult 不应被目标映射覆盖");
+    }
+
+    @Test
+    void forward_filterChainFailure_completesExceptionAndReleasesContext() throws Throwable {
+        resetThreadLocals();
+        when(mappingRegistry.mapping(any())).thenReturn(MappingResult.matched(pathContext));
+        RuntimeException failure = new RuntimeException("filter boom");
+        doThrow(failure).when(webFilterRegistry).doFilter(any(), any(), eq(DispatcherType.FORWARD));
+
+        handler.forward(req, resp, "/target", DispatcherType.FORWARD);
+
+        verify(exceptionRegistry).handle(same(failure), isA(ForwardWebServerHttpRequest.class), same(resp));
+        verify(interceptorRegistry).afterCompletion(isA(ForwardWebServerHttpRequest.class), same(resp), same(failure));
+        assertNull(RequestContextHolder.getRequestAttributes(), "异常收尾后不得残留线程上下文");
     }
 
     @Test

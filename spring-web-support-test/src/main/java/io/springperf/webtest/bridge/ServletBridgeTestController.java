@@ -11,6 +11,15 @@ import java.util.*;
 @RequestMapping("/servlet-bridge")
 public class ServletBridgeTestController {
 
+    /**
+     * include 目标读取的 request attribute 名：{@code DynamicRegistrationInitializer} 注册的 INCLUDE filter 写入它。
+     * <p>
+     * include 的响应包装屏蔽了 header / status / flush，无法像 FORWARD 那样用响应头观察 filter 是否执行， 因此用 request attribute 把「跑过了」透传给目标
+     * handler。
+     * </p>
+     */
+    public static final String DYN_INCLUDE_MARKER = "X-Include-Filter";
+
     @GetMapping("/request-url")
     public Map<String, String> getRequestUrl(HttpServletRequest request) {
         Map<String, String> result = new HashMap<>();
@@ -354,8 +363,22 @@ public class ServletBridgeTestController {
     }
 
     @GetMapping("/include-target")
-    public String includeTarget() {
-        return "included";
+    public String includeTarget(HttpServletRequest request) {
+        // include 目标响应被屏蔽了 header/status，只能靠 request attribute 观察 INCLUDE 派发的 filter 是否执行过
+        Object marker = request.getAttribute(DYN_INCLUDE_MARKER);
+        return marker == null ? "included" : "included[" + marker + "]";
+    }
+
+    /** Servlet 原生异步派发：验证 AsyncContext.dispatch(path) 只走 ASYNC 映射，且目标 handler 仍写出 body。 */
+    @GetMapping("/do-async-dispatch")
+    public void doAsyncDispatch(HttpServletRequest request) {
+        jakarta.servlet.AsyncContext asyncContext = request.startAsync();
+        asyncContext.dispatch("/servlet-bridge/async-dispatch-target");
+    }
+
+    @GetMapping("/async-dispatch-target")
+    public String asyncDispatchTarget() {
+        return "async-dispatched";
     }
 
     @PostMapping("/parts")

@@ -29,6 +29,9 @@ public class DynHeaderFilter implements Filter {
     public void doFilter(ServletRequest request, ServletResponse response, FilterChain chain)
             throws IOException, ServletException {
         ((HttpServletResponse) response).setHeader("X-Dyn-Filter", headerValue);
+        // 与 DynBeforeFilter 用 addHeader 写同一个 header：header 列表同时证明「两者都执行了」与「谁先执行」
+        // （setHeader 会被后者覆盖，链首 filter 漏执行时断言仍然通过）
+        ((HttpServletResponse) response).addHeader("X-Chain-Trace", "after");
         chain.doFilter(request, response);
     }
 

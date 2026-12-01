@@ -60,11 +60,12 @@ public class PerfRequestDispatcher implements RequestDispatcher {
         // 本框架 getServletPath() = getPath()、按路径精确派发，故用原始请求路径构造 EXACT 映射。
         requestContext.setAttribute(RequestDispatcher.FORWARD_MAPPING, pathMapping(webRequest.getPath()));
 
-        // Set dispatcher type to FORWARD
-        if (request instanceof PerfHttpServletRequest) {
-            ((PerfHttpServletRequest) request).setDispatcherType(DispatcherType.FORWARD);
+        // Set dispatcher type to FORWARD；Filter 可能用 HttpServletRequestWrapper 包过 request，
+        // 必须落到底层 PerfHttpServletRequest，否则目标 handler 的 getDispatcherType() 仍是 REQUEST。
+        PerfHttpServletRequest perfRequest = resolvePerfRequest(request, webRequest);
+        if (perfRequest != null) {
+            perfRequest.setDispatcherType(DispatcherType.FORWARD);
         }
-
         // 修正 2-19：forward 仅应重置 buffer（丢弃未提交 body），【不应】清空已写响应头、【不应】强制状态 200。
         // 原实现 getHeaders().clear() + setStatusCode(OK) 违反规范：转发链路会丢失已写入的响应头并被强制 200。
         webResponse.resetBuffer();
@@ -73,7 +74,9 @@ public class PerfRequestDispatcher implements RequestDispatcher {
         if (!(dispatcher instanceof SupportDispatcherHandler)) {
             throw new ServletException("DispatcherHandler is not a SupportDispatcherHandler");
         }
-        ((SupportDispatcherHandler) dispatcher).forward(webRequest, webResponse, path);
+        // 派发类型显式传入：本方法就是 FORWARD 的发起方，无需再借请求属性中转
+        ((SupportDispatcherHandler) dispatcher).forward(webRequest, webResponse, path,
+                io.springperf.web.core.filter.DispatcherType.FORWARD);
     }
 
     @Override
@@ -97,14 +100,17 @@ public class PerfRequestDispatcher implements RequestDispatcher {
         String oldQueryString = (String) requestContext.getAttribute(RequestDispatcher.INCLUDE_QUERY_STRING);
         Object oldMapping = requestContext.getAttribute(RequestDispatcher.INCLUDE_MAPPING);
 
-        DispatcherType originalDispatcherType = null;
-        if (request instanceof PerfHttpServletRequest) {
-            originalDispatcherType = ((PerfHttpServletRequest) request).getDispatcherType();
-            ((PerfHttpServletRequest) request).setDispatcherType(DispatcherType.INCLUDE);
+        // 同样穿透 Filter 包装：底层 PerfHttpServletRequest 才是 getDispatcherType() 的值来源。
+        PerfHttpServletRequest perfRequest = resolvePerfRequest(request, webRequest);
+        DispatcherType originalDispatcherType = perfRequest != null ? perfRequest.getDispatcherType() : null;
+        if (perfRequest != null) {
+            perfRequest.setDispatcherType(DispatcherType.INCLUDE);
         }
         try {
             setIncludeAttributes(requestContext, webRequest, webContext.getContextPath());
-            ((SupportDispatcherHandler) dispatcher).include(webRequest, webResponse, path);
+            // 派发类型显式传入（INCLUDE），不再借请求属性中转
+            ((SupportDispatcherHandler) dispatcher).include(webRequest, webResponse, path,
+                    io.springperf.web.core.filter.DispatcherType.INCLUDE);
         } finally {
             // 回填旧值：null 等价于移除（RequestContext.setAttribute(name, null)）
             requestContext.setAttribute(RequestDispatcher.INCLUDE_REQUEST_URI, oldRequestUri);
@@ -113,8 +119,8 @@ public class PerfRequestDispatcher implements RequestDispatcher {
             requestContext.setAttribute(RequestDispatcher.INCLUDE_PATH_INFO, oldPathInfo);
             requestContext.setAttribute(RequestDispatcher.INCLUDE_QUERY_STRING, oldQueryString);
             requestContext.setAttribute(RequestDispatcher.INCLUDE_MAPPING, oldMapping);
-            if (originalDispatcherType != null) {
-                ((PerfHttpServletRequest) request).setDispatcherType(originalDispatcherType);
+            if (perfRequest != null) {
+                perfRequest.setDispatcherType(originalDispatcherType);
             }
         }
     }
@@ -208,6 +214,29 @@ public class PerfRequestDispatcher implements RequestDispatcher {
         String uriWithQuery = webRequest.getUriStrWithQuery();
         int queryIdx = uriWithQuery == null ? -1 : uriWithQuery.indexOf('?');
         return queryIdx >= 0 ? uriWithQuery.substring(queryIdx + 1) : null;
+    }
+
+    /**
+     * 取底层 {@link PerfHttpServletRequest}。Filter 可能用 {@link HttpServletRequestWrapper} 包过 request， 仅靠 {@code instanceof}
+     * 判断会把派发类型写到包装器上，而 {@code getDispatcherType()} 实际由底层对象返回。
+     * <p>
+     * 先逐层解包；若解包后仍不是框架请求，再从请求上下文的 {@link ServletAdapterContext} 取原始包装兜底。
+     * </p>
+     */
+    static PerfHttpServletRequest resolvePerfRequest(ServletRequest request, WebServerHttpRequest webRequest) {
+        ServletRequest current = request;
+        while (current instanceof HttpServletRequestWrapper) {
+            ServletRequest next = ((HttpServletRequestWrapper) current).getRequest();
+            if (next == current) {
+                break;
+            }
+            current = next;
+        }
+        if (current instanceof PerfHttpServletRequest) {
+            return (PerfHttpServletRequest) current;
+        }
+        ServletAdapterContext ctx = ServletAttribute.getAdapterContext(webRequest.getRequestContext());
+        return ctx != null ? ctx.getPerfRequest() : null;
     }
 
     private static WebServerHttpRequest resolveWebRequest(ServletRequest request) throws ServletException {
