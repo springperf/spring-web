@@ -155,7 +155,7 @@ class AsyncSupportRegistryDetailsTest {
         registry.startCallableProcessing(request, response, task);
 
         // 内部已创建并注册 PerfAsyncWebRequest 到请求上下文
-        assertNotNull(reqCtx.getAttribute(AsyncSupportUtils.WEB_ASYNC_REQUEST_ATTRIBUTE));
+        assertNotNull(AsyncSupportUtils.getAsyncWebRequestOrNull(request));
     }
 
     @Test
@@ -172,7 +172,7 @@ class AsyncSupportRegistryDetailsTest {
 
         registry.startDeferredResultProcessing(request, response, deferredResult);
 
-        assertNotNull(reqCtx.getAttribute(AsyncSupportUtils.WEB_ASYNC_REQUEST_ATTRIBUTE));
+        assertNotNull(AsyncSupportUtils.getAsyncWebRequestOrNull(request));
     }
 
     /* ==================== callable：超时/错误 handler ==================== */

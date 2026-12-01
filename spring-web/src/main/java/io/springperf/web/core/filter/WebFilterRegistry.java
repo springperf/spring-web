@@ -22,11 +22,20 @@ public class WebFilterRegistry extends WebComponentContainer {
      */
     private final List<WebFilter> allFilters = new ArrayList<>();
 
+    /**
+     * 异步结果链的全量 filter 列表（无路由匹配时使用）。与 {@link #allFilters} 在同一次 init 中构建；声明为不可变列表，异步派发时零拷贝读取。
+     */
+    private List<WebFilter> allAsyncFilters = List.of();
+
+    /** 无匹配路由时复用的异步链；构造期建好空链，保证 init 前调用也有可用链。 */
+    private AsyncFilterChain unmatchedAsyncChain;
+
     private final DefaultFilterChain unmatchedChain;
 
     public WebFilterRegistry(DispatcherHandler dispatcherHandler) {
         this.dispatcherHandler = dispatcherHandler;
         unmatchedChain = new DefaultFilterChain(dispatcherHandler, allFilters);
+        unmatchedAsyncChain = new AsyncFilterChain(dispatcherHandler, List.of());
         autoRegisterWebComponent(WebFilterRegistration.class);
         autoRegisterWebComponent(WebFilter.class, this::wrapFilterToRegistration);
     }
@@ -48,23 +57,120 @@ public class WebFilterRegistry extends WebComponentContainer {
     protected void initAllFilters() {
         allFilters.clear();
         List<WebFilter> filters = new ArrayList<>(registrations.size());
+        List<WebFilter> asyncFilters = new ArrayList<>(registrations.size());
         for (WebFilterRegistration registration : registrations) {
-            if (registration.getIncludePatterns().isEmpty() && registration.getExcludePatterns().isEmpty()) {
-                filters.add(registration.getFilter());
-            } else {
-                filters.add(new RuntimeMappingWebFilter(registration));
+            WebFilter filter = registration.getFilter();
+            boolean pathMapped = !registration.getIncludePatterns().isEmpty()
+                    || !registration.getExcludePatterns().isEmpty();
+            // 同一个 registration 可同时参与 REQUEST 与异步链，但包装实例各自独立（无状态，仅持路径规则）。
+            WebFilter runtimeView = pathMapped ? new RuntimeMappingWebFilter(registration) : null;
+            if (filter.runOnRequestDispatch()) {
+                filters.add(runtimeView != null ? runtimeView : filter);
+            }
+            if (filter.runOnAsyncResultDispatch()) {
+                asyncFilters.add(runtimeView != null ? runtimeView : filter);
             }
         }
         this.allFilters.addAll(filters);
+        this.allAsyncFilters = List.copyOf(asyncFilters);
+        this.unmatchedAsyncChain = new AsyncFilterChain(dispatcherHandler, this.allAsyncFilters);
     }
 
     /**
-     * 执行 Filter 链。内部从请求中获取 {@link MappingResult} 以决定 filter 列表， 完成后固定调用
-     * {@link io.springperf.web.core.DispatcherHandler#handleAfterFilter}。
+     * 执行 REQUEST 主链。保持原有的按路由缓存链结构，完成后固定调用 {@link io.springperf.web.core.DispatcherHandler#handleAfterFilter}。
      */
     public void doFilter(WebServerHttpRequest request, WebServerHttpResponse response) throws Exception {
-        DefaultFilterChain chain = resolveFilterChain(request);
+        resolveFilterChain(request).doFilter(request, response);
+    }
+
+    /**
+     * 执行 FORWARD / INCLUDE / Servlet ASYNC 内层链：每次新建局部索引链，避免与外层 REQUEST 链共用 filterIndex； 末端仍按请求上的 MappingResult 进入
+     * handler。 ASYNC 指 {@code AsyncContext.dispatch(path)} 的重新映射派发，是否参与由 filter 自身的 {@code runOnServletAsyncDispatch()}
+     * 决定； 框架异步结果链走 {@link #doAsyncFilter}，不经本方法。
+     */
+    public void doFilter(WebServerHttpRequest request, WebServerHttpResponse response, DispatcherType dispatcherType)
+            throws Exception {
+        DispatcherType type = dispatcherType != null ? dispatcherType : DispatcherType.REQUEST;
+        FilterChain end = (req, resp) -> dispatcherHandler.handleAfterFilter(req, resp,
+                io.springperf.web.core.mapping.MappingResult.get(req));
+        new LocalFilterChain(initFiltersForDispatch(request, type), end).doFilter(request, response);
+    }
+
+    /**
+     * 执行框架异步结果链：只挑 {@link WebFilter#runOnAsyncResultDispatch()} 为 {@code true} 的 filter，末端固定为
+     * {@link DispatcherHandler#asyncDispatchBody}（异步重放不重新走 handler 映射）。与
+     * {@link #doFilter(WebServerHttpRequest, WebServerHttpResponse, DispatcherType)} 分开，避免 REQUEST 主链承载异步语义。
+     * <p>
+     * filter 链按路由上下文预计算并缓存（与 REQUEST 链同一套三段式推断）；链对象无状态，索引在请求上独立计数，故可跨请求共享。 末端固定调用
+     * {@link DispatcherHandler#asyncDispatchBody}，并发结果由末端从请求上已绑定的 {@code PerfAsyncWebRequest} 读取。
+     * </p>
+     */
+    public void doAsyncFilter(WebServerHttpRequest request, WebServerHttpResponse response) throws Exception {
+        AsyncFilterChain chain = resolveAsyncFilterChain(request);
+        chain.reset(request);
         chain.doFilter(request, response);
+    }
+
+    /**
+     * 解析异步结果链：按 PathMappingContext 缓存无状态链对象，无匹配路由时回退到启动期预计算的全量链。
+     */
+    protected AsyncFilterChain resolveAsyncFilterChain(WebServerHttpRequest request) {
+        MappingResult mappingResult = MappingResult.get(request);
+        if (mappingResult == null || !mappingResult.isMatched()) {
+            return unmatchedAsyncChain;
+        }
+        PathMappingContext mappingContext = mappingResult.getMatchedContext();
+        AsyncFilterChain cached = mappingContext.getCachedAsyncFilterChain();
+        if (cached != null) {
+            return cached;
+        }
+        synchronized (mappingContext) {
+            cached = mappingContext.getCachedAsyncFilterChain();
+            if (cached == null) {
+                cached = new AsyncFilterChain(dispatcherHandler, initCachedAsyncFilters(mappingContext));
+                mappingContext.setCachedAsyncFilterChain(cached);
+            }
+        }
+        return cached;
+    }
+
+    /**
+     * 三段式推断异步结果链 filter：ALWAYS 直接加入；RUNTIME 包装为 {@link RuntimeMappingWebFilter} 由执行时按请求路径匹配；NEVER 跳过。 与
+     * {@link #initCachedFilters(PathMappingContext)} 对称，只是开关换成 {@link WebFilter#runOnAsyncResultDispatch()}。
+     */
+    protected List<WebFilter> initCachedAsyncFilters(PathMappingContext mappingContext) {
+        String pathRule = mappingContext.getPathRule();
+        List<WebFilter> filters = new ArrayList<>();
+        for (WebFilterRegistration registration : registrations) {
+            WebFilter filter = registration.getFilter();
+            if (!filter.runOnAsyncResultDispatch()) {
+                continue;
+            }
+            ContainmentResult result = registration.matchPathRuleToCached(pathRule);
+            if (result == ContainmentResult.ALWAYS) {
+                filters.add(filter);
+            } else if (result == ContainmentResult.RUNTIME) {
+                filters.add(new RuntimeMappingWebFilter(registration));
+            }
+        }
+        return filters;
+    }
+
+    /** 运行时按目标路径与派发类型选择 filter：forward/include 的 URL 匹配针对目标路径（Servlet 规范语义）。 */
+    private List<WebFilter> initFiltersForDispatch(WebServerHttpRequest request, DispatcherType dispatcherType) {
+        List<WebFilter> filters = new ArrayList<>();
+        String path = request.getPath();
+        for (WebFilterRegistration registration : registrations) {
+            WebFilter filter = registration.getFilter();
+            boolean runs = dispatcherType == DispatcherType.FORWARD ? filter.runOnForwardDispatch()
+                    : dispatcherType == DispatcherType.INCLUDE ? filter.runOnIncludeDispatch()
+                            : dispatcherType == DispatcherType.ASYNC ? filter.runOnServletAsyncDispatch()
+                                    : filter.runOnRequestDispatch();
+            if (runs && registration.matches(path)) {
+                filters.add(filter);
+            }
+        }
+        return filters;
     }
 
     /**
@@ -101,6 +207,9 @@ public class WebFilterRegistry extends WebComponentContainer {
         String pathRule = mappingContext.getPathRule();
         List<WebFilter> filters = new ArrayList<>();
         for (WebFilterRegistration registration : registrations) {
+            if (!registration.getFilter().runOnRequestDispatch()) {
+                continue;
+            }
             ContainmentResult result = registration.matchPathRuleToCached(pathRule);
             if (result == ContainmentResult.ALWAYS) {
                 filters.add(registration.getFilter());

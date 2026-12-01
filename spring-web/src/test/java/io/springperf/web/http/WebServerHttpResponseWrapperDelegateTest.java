@@ -39,6 +39,13 @@ class WebServerHttpResponseWrapperDelegateTest {
     }
 
     @Test
+    void resetHandledDelegatesToWrappedResponse() {
+        wrapper.resetHandled();
+
+        verify(delegate).resetHandled();
+    }
+
+    @Test
     void writeOperationsDelegateWithExactArguments() throws IOException {
         WriteRespEventListener listener = mock(WriteRespEventListener.class);
         InputStream input = new ByteArrayInputStream("abc".getBytes(StandardCharsets.UTF_8));

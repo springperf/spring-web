@@ -81,7 +81,8 @@ class FilterWrapperTest {
     void doFilterInternal_reusesExistingServletAdapterContext() throws Exception {
         PerfHttpServletRequest restRequest = mock(PerfHttpServletRequest.class);
         PerfHttpServletResponse restResponse = mock(PerfHttpServletResponse.class);
-        jakarta.servlet.FilterChain servletFilterChain = mock(jakarta.servlet.FilterChain.class);
+        // 同一派发：适配链就是为当前链建的，必须复用（同一次 REQUEST 链上 N 个 filter 不该 N 次重建）
+        jakarta.servlet.FilterChain servletFilterChain = new PerfHttpServletFilterChain(request, response, chain);
 
         ServletAdapterContext existingCtx = mock(ServletAdapterContext.class);
         when(existingCtx.getRequest()).thenReturn(restRequest);
@@ -95,9 +96,40 @@ class FilterWrapperTest {
         wrapper.doFilter(request, response, chain);
 
         verify(servletFilter).doFilter(restRequest, restResponse, servletFilterChain);
+        verify(existingCtx, never()).setFilterChain(any());
         // WebFilter 包装请求后必须回设委托，否则参数解析仍读旧 request
         verify(existingCtx).rebindFrameworkRequest(request);
         verify(existingCtx).rebindFrameworkResponse(response);
+    }
+
+    @Test
+    void doFilterInternal_nestedDispatch_replacesChainOfOuterDispatch() throws Exception {
+        // 回归：嵌套派发（FORWARD/INCLUDE/ASYNC）与外层 REQUEST 链是不同对象。复用外层适配链会让
+        // filter 的 chain.doFilter 把外层链继续往下推 —— 跳过嵌套链剩余 filter，ASYNC 重放则会
+        // 二次调用 handler 触发 "Async already started"（客户端读到超时）。
+        FilterChain innerChain = mock(FilterChain.class);
+        jakarta.servlet.FilterChain outerAdapter = new PerfHttpServletFilterChain(request, response, chain);
+
+        ServletAdapterContext existingCtx = mock(ServletAdapterContext.class);
+        when(existingCtx.getRequest()).thenReturn(mock(PerfHttpServletRequest.class));
+        when(existingCtx.getResponse()).thenReturn(mock(PerfHttpServletResponse.class));
+        when(request.getRequestContext()).thenReturn(requestContext);
+        when(requestContext.getAttribute(ServletAttribute.getAttributeKey())).thenReturn(existingCtx);
+        jakarta.servlet.FilterChain[] current = { outerAdapter };
+        when(existingCtx.getFilterChain()).thenAnswer(inv -> current[0]);
+        doAnswer(inv -> {
+            current[0] = inv.getArgument(0);
+            return null;
+        }).when(existingCtx).setFilterChain(any());
+
+        new FilterWrapper(servletFilter).doFilter(request, response, innerChain);
+
+        ArgumentCaptor<jakarta.servlet.FilterChain> chainCap = ArgumentCaptor
+                .forClass(jakarta.servlet.FilterChain.class);
+        verify(servletFilter).doFilter(any(), any(), chainCap.capture());
+        PerfHttpServletFilterChain passed = assertInstanceOf(PerfHttpServletFilterChain.class, chainCap.getValue());
+        assertTrue(passed.isFor(innerChain), "必须换成代理当前派发链的适配链，而不是继续用外层 REQUEST 链");
+        assertFalse(passed.isFor(chain), "不得复用外层派发的适配链");
     }
 
     @Test
@@ -179,6 +211,74 @@ class FilterWrapperTest {
         assertInstanceOf(PerfHttpServletFilterChain.class, ctx.getFilterChain());
         assertSame(ctx.getPerfRequest(), ctx.getRequest(), "新建时 request 应就是 perfRequest");
         assertSame(ctx.getPerfResponse(), ctx.getResponse(), "新建时 response 应就是 perfResponse");
+    }
+
+    @Test
+    void dispatchSwitches_defaultOnlyRequestAndAsyncResult() {
+        FilterWrapper wrapper = new FilterWrapper(servletFilter);
+
+        assertTrue(wrapper.runOnRequestDispatch(), "Servlet Filter 默认参与 REQUEST");
+        assertFalse(wrapper.runOnForwardDispatch());
+        assertFalse(wrapper.runOnIncludeDispatch());
+        assertTrue(wrapper.runOnAsyncResultDispatch(), "Servlet Filter 默认参与框架异步结果链");
+        assertFalse(wrapper.runOnServletAsyncDispatch(), "未声明 ASYNC 时不得参与 Servlet ASYNC 派发");
+    }
+
+    @Test
+    void dispatchSwitches_declaredTypesDriveServletDispatch() {
+        FilterWrapper wrapper = new FilterWrapper(servletFilter);
+        wrapper.setDispatcherTypes(java.util.Set.of(io.springperf.web.core.filter.DispatcherType.REQUEST,
+                io.springperf.web.core.filter.DispatcherType.ASYNC));
+
+        assertTrue(wrapper.runOnRequestDispatch());
+        assertTrue(wrapper.runOnServletAsyncDispatch());
+        assertTrue(wrapper.runOnAsyncResultDispatch(), "异步结果链与声明的 dispatcherTypes 无关");
+    }
+
+    @Test
+    void dispatchSwitches_forwardIncludeOnly() {
+        FilterWrapper wrapper = new FilterWrapper(servletFilter);
+        wrapper.setDispatcherTypes(java.util.Set.of(io.springperf.web.core.filter.DispatcherType.FORWARD,
+                io.springperf.web.core.filter.DispatcherType.INCLUDE));
+
+        assertFalse(wrapper.runOnRequestDispatch(), "未声明 REQUEST 时不得参与 REQUEST");
+        assertTrue(wrapper.runOnForwardDispatch());
+        assertTrue(wrapper.runOnIncludeDispatch());
+        assertFalse(wrapper.runOnServletAsyncDispatch());
+        assertTrue(wrapper.runOnAsyncResultDispatch(), "异步结果链与声明的 dispatcherTypes 无关");
+    }
+
+    @Test
+    void dispatchSwitches_emptyTypes_disablesEveryDispatchIncludingAsyncResult() {
+        FilterWrapper wrapper = new FilterWrapper(servletFilter);
+        wrapper.setDispatcherTypes(java.util.Collections.emptySet());
+
+        assertFalse(wrapper.runOnRequestDispatch());
+        assertFalse(wrapper.runOnForwardDispatch());
+        assertFalse(wrapper.runOnIncludeDispatch());
+        assertFalse(wrapper.runOnServletAsyncDispatch());
+        assertFalse(wrapper.runOnAsyncResultDispatch(), "只声明 ERROR（写入空集）时任何派发都不执行");
+    }
+
+    @Test
+    void dispatchSwitches_asyncResultDisabled_skipsAsyncResultChainOnly() {
+        FilterWrapper wrapper = new FilterWrapper(servletFilter);
+        wrapper.setAsyncResultDispatchEnabled(false);
+
+        assertTrue(wrapper.runOnRequestDispatch());
+        assertFalse(wrapper.runOnAsyncResultDispatch());
+        assertFalse(wrapper.runOnServletAsyncDispatch(), "默认仍只声明 REQUEST");
+    }
+
+    @Test
+    void dispatchSwitches_servletAsyncDisabled_keepsAsyncResultChain() {
+        FilterWrapper wrapper = new FilterWrapper(servletFilter);
+        wrapper.setDispatcherTypes(java.util.Set.of(io.springperf.web.core.filter.DispatcherType.ASYNC));
+        wrapper.setServletAsyncDispatchEnabled(false);
+
+        assertFalse(wrapper.runOnRequestDispatch());
+        assertFalse(wrapper.runOnServletAsyncDispatch());
+        assertTrue(wrapper.runOnAsyncResultDispatch(), "Servlet ASYNC 开关不应影响框架异步结果链");
     }
 
     static class TestFilter implements Filter {

@@ -169,13 +169,36 @@ class PerfAsyncWebRequestTest {
         asyncWebRequest.startAsync();
         asyncWebRequest.dispatch();
         assertFalse(asyncWebRequest.isAsyncStarted());
-        verify(dispatcherHandler).asyncDispatch(same(request), same(response), any());
+        verify(dispatcherHandler).asyncDispatch(same(request), same(response));
     }
 
     @Test
     void dispatch_whenNotStarted_isNoOp() {
         asyncWebRequest.dispatch();
         verify(request, never()).getWebContext();
+    }
+
+    @Test
+    void completeServletDispatch_transitionsToCompleted_withoutFrameworkResultChain() {
+        asyncWebRequest.startAsync();
+
+        asyncWebRequest.completeServletDispatch();
+
+        assertFalse(asyncWebRequest.isAsyncStarted());
+        assertFalse(asyncWebRequest.isAsyncDispatched());
+        assertTrue(asyncWebRequest.isAsyncComplete());
+        verify(dispatcherHandler, never()).asyncDispatch(any(), any());
+    }
+
+    @Test
+    void completeServletDispatch_isIdempotent_andNoOpBeforeStart() {
+        asyncWebRequest.completeServletDispatch();
+        assertFalse(asyncWebRequest.isAsyncComplete());
+
+        asyncWebRequest.startAsync();
+        asyncWebRequest.completeServletDispatch();
+        asyncWebRequest.completeServletDispatch();
+        assertTrue(asyncWebRequest.isAsyncComplete());
     }
 
     @Test
@@ -226,8 +249,36 @@ class PerfAsyncWebRequestTest {
         when(webContext.getDispatcherHandler()).thenReturn(dispatcherHandler);
         asyncWebRequest.startAsync();
         asyncWebRequest.setConcurrentResultAndDispatch("result");
-        verify(dispatcherHandler).asyncDispatch(same(request), same(response), eq("result"));
+        verify(dispatcherHandler).asyncDispatch(same(request), same(response));
         assertFalse(asyncWebRequest.isErrorHandlingInProgress());
+    }
+
+    @Test
+    void getConcurrentResult_readsPublishedResult() {
+        when(request.getWebContext()).thenReturn(webContext);
+        when(webContext.getDispatcherHandler()).thenReturn(dispatcherHandler);
+        asyncWebRequest.startAsync();
+        Object result = new Object();
+        asyncWebRequest.setConcurrentResultAndDispatch(result);
+        // 异步链末端从持有者直接读取结果，而不是从 asyncDispatch 参数传入
+        assertSame(result, asyncWebRequest.getConcurrentResult());
+    }
+
+    @Test
+    void asyncFilterIndex_incrementsAndResets() {
+        assertEquals(0, asyncWebRequest.getAsyncFilterIndexAndIncrement());
+        assertEquals(1, asyncWebRequest.getAsyncFilterIndexAndIncrement());
+        assertEquals(2, asyncWebRequest.getAsyncFilterIndexAndIncrement());
+        asyncWebRequest.resetAsyncFilterIndex();
+        assertEquals(0, asyncWebRequest.getAsyncFilterIndexAndIncrement(), "每次异步派发前复位，保证同一请求的多轮 async cycle 都从头跑链");
+    }
+
+    @Test
+    void metricsStart_writtenThenRead() {
+        assertFalse(asyncWebRequest.hasMetricsStart());
+        asyncWebRequest.setMetricsStartNanos(1234L);
+        assertTrue(asyncWebRequest.hasMetricsStart());
+        assertEquals(1234L, asyncWebRequest.getMetricsStartNanos());
     }
 
     @Test
@@ -238,7 +289,7 @@ class PerfAsyncWebRequestTest {
         RuntimeException ex = new RuntimeException("error");
         asyncWebRequest.setConcurrentResultAndDispatch(ex);
         assertTrue(asyncWebRequest.isErrorHandlingInProgress());
-        verify(dispatcherHandler).asyncDispatch(same(request), same(response), same(ex));
+        verify(dispatcherHandler).asyncDispatch(same(request), same(response));
     }
 
     @Test
@@ -248,7 +299,7 @@ class PerfAsyncWebRequestTest {
         asyncWebRequest.startAsync();
         asyncWebRequest.setConcurrentResultAndDispatch("first");
         asyncWebRequest.setConcurrentResultAndDispatch("second");
-        verify(dispatcherHandler, times(1)).asyncDispatch(same(request), same(response), eq("first"));
+        verify(dispatcherHandler, times(1)).asyncDispatch(same(request), same(response));
     }
 
     @Test
@@ -277,11 +328,11 @@ class PerfAsyncWebRequestTest {
         assertTrue(asyncWebRequest.claimTimeoutResult(), "结果槽为空时应占位成功");
 
         asyncWebRequest.setConcurrentResultAndDispatch(new InterruptedException("sleep interrupted"));
-        verify(dispatcherHandler, never()).asyncDispatch(any(), any(), any());
+        verify(dispatcherHandler, never()).asyncDispatch(any(), any());
 
         AsyncRequestTimeoutException timeout = new AsyncRequestTimeoutException();
         asyncWebRequest.setTimeoutResultAndDispatch(timeout);
-        verify(dispatcherHandler).asyncDispatch(same(request), same(response), same(timeout));
+        verify(dispatcherHandler).asyncDispatch(same(request), same(response));
         assertTrue(asyncWebRequest.isErrorHandlingInProgress());
     }
 
@@ -293,7 +344,7 @@ class PerfAsyncWebRequestTest {
         asyncWebRequest.setConcurrentResultAndDispatch("done");
 
         assertFalse(asyncWebRequest.claimTimeoutResult(), "任务结果已先占位时超时不得夺权（先到先得不变）");
-        verify(dispatcherHandler, times(1)).asyncDispatch(any(), any(), any());
+        verify(dispatcherHandler, times(1)).asyncDispatch(any(), any());
     }
 
     @Test
@@ -305,7 +356,7 @@ class PerfAsyncWebRequestTest {
         asyncWebRequest.setTimeoutResultAndDispatch("first");
         asyncWebRequest.setTimeoutResultAndDispatch("second");
 
-        verify(dispatcherHandler, times(1)).asyncDispatch(same(request), same(response), eq("first"));
+        verify(dispatcherHandler, times(1)).asyncDispatch(same(request), same(response));
     }
 
     @Test
@@ -354,7 +405,7 @@ class PerfAsyncWebRequestTest {
         verify(response).setTimeout(captor.capture(), eq(100L));
         captor.getValue().run();
         // 超时结果经正常 dispatch 路径到达 dispatcher（修复前被 COMPLETED 状态短路，永远到不了）
-        verify(dispatcherHandler).asyncDispatch(same(request), same(response), any(Throwable.class));
+        verify(dispatcherHandler).asyncDispatch(same(request), same(response));
         assertTrue(asyncWebRequest.isErrorHandlingInProgress());
     }
 

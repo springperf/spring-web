@@ -1,5 +1,7 @@
 package io.springperf.web.core.async;
 
+import org.springframework.lang.Nullable;
+
 import io.springperf.web.http.RequestAttribute;
 import io.springperf.web.http.WebServerHttpRequest;
 import io.springperf.web.http.WebServerHttpResponse;
@@ -15,11 +17,19 @@ public class AsyncSupportUtils {
     // 且释放点晚于响应写出，不会早释放正在被写的响应缓冲。
     // 详见 PerfAsyncWebRequest.releaseRequestOnce() 与 NettyServerHttpRequest.release()。
 
-    public static final RequestAttribute<PerfAsyncWebRequest> WEB_ASYNC_REQUEST_ATTRIBUTE = RequestAttribute
+    private static final RequestAttribute<PerfAsyncWebRequest> WEB_ASYNC_REQUEST_ATTRIBUTE = RequestAttribute
             .createAttribute(PerfAsyncWebRequest.class);
 
+    /**
+     * 取请求上已绑定的异步持有者；请求尚未进入异步时返回 {@code null}，不创建。
+     */
+    @Nullable
+    public static PerfAsyncWebRequest getAsyncWebRequestOrNull(WebServerHttpRequest request) {
+        return request.getRequestContext().getAttribute(WEB_ASYNC_REQUEST_ATTRIBUTE);
+    }
+
     public static boolean isAsyncRequest(WebServerHttpRequest request) {
-        PerfAsyncWebRequest asyncWebRequest = request.getRequestContext().getAttribute(WEB_ASYNC_REQUEST_ATTRIBUTE);
+        PerfAsyncWebRequest asyncWebRequest = getAsyncWebRequestOrNull(request);
         if (asyncWebRequest == null) {
             return false;
         }
@@ -27,7 +37,7 @@ public class AsyncSupportUtils {
     }
 
     public static PerfAsyncWebRequest getAsyncWebRequest(WebServerHttpRequest request, WebServerHttpResponse response) {
-        PerfAsyncWebRequest asyncWebRequest = request.getRequestContext().getAttribute(WEB_ASYNC_REQUEST_ATTRIBUTE);
+        PerfAsyncWebRequest asyncWebRequest = getAsyncWebRequestOrNull(request);
         if (asyncWebRequest == null) {
             asyncWebRequest = new PerfAsyncWebRequest(request, response);
             request.getRequestContext().setAttribute(WEB_ASYNC_REQUEST_ATTRIBUTE, asyncWebRequest);

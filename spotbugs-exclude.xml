@@ -1045,5 +1045,47 @@
         <Class name="io.springperf.web.support.servlet.session.FileHttpSessionStorage"/>
         <Bug pattern="CT_CONSTRUCTOR_THROW"/>
     </Match>
+    <!-- 以下 RV_RETURN_VALUE_IGNORED_NO_SIDE_EFFECT 全部指向同两个接口方法：
+         WebServerHttpResponse.setHandled()（返回"本次是否新标记"）与 resetBuffer()（返回"清空时是否
+         有内容"）。这两个布尔值都只是给需要区分状态的调用方用的诊断信息，下列调用点要的是"无条件把
+         响应标记为已处理 / 无条件清空缓冲"这个副作用本身，读不读返回值都不改变行为——丢进局部变量
+         反而会引出 DLS_DEAD_LOCAL_STORE。SpotBugs 之所以判"无副作用"，是因为它只看得到接口的抽象
+         声明、看不到实现类里 compareAndSet 与 body.reset()。
+         These RV_RETURN_VALUE_IGNORED_NO_SIDE_EFFECT findings all point at two interface methods:
+         setHandled() ("was it newly marked") and resetBuffer() ("did it hold any content"). Both
+         booleans are diagnostics for callers that need to distinguish state; these call sites want
+         the side effect unconditionally, so consuming the value would change nothing but add dead
+         locals. SpotBugs calls them side-effect-free because it only sees the abstract declaration,
+         not the compareAndSet / body.reset() in the implementation. -->
+    <Match>
+        <Class name="io.springperf.web.support.servlet.PerfHttpServletRequest"/>
+        <Method name="upgrade"/>
+        <Bug pattern="RV_RETURN_VALUE_IGNORED_NO_SIDE_EFFECT"/>
+    </Match>
+    <Match>
+        <Class name="io.springperf.web.support.servlet.PerfHttpServletResponse"/>
+        <Method name="markBodyWritten"/>
+        <Bug pattern="RV_RETURN_VALUE_IGNORED_NO_SIDE_EFFECT"/>
+    </Match>
+    <Match>
+        <Class name="io.springperf.web.support.servlet.PerfHttpServletResponse"/>
+        <Method name="sendRedirect"/>
+        <Bug pattern="RV_RETURN_VALUE_IGNORED_NO_SIDE_EFFECT"/>
+    </Match>
+    <Match>
+        <Class name="io.springperf.web.support.servlet.PerfHttpServletResponse"/>
+        <Method name="resetBuffer"/>
+        <Bug pattern="RV_RETURN_VALUE_IGNORED_NO_SIDE_EFFECT"/>
+    </Match>
+    <Match>
+        <Class name="io.springperf.web.support.servlet.PerfRequestDispatcher"/>
+        <Method name="forward"/>
+        <Bug pattern="RV_RETURN_VALUE_IGNORED_NO_SIDE_EFFECT"/>
+    </Match>
+    <Match>
+        <Class name="io.springperf.web.support.view.JspView"/>
+        <Method name="render"/>
+        <Bug pattern="RV_RETURN_VALUE_IGNORED_NO_SIDE_EFFECT"/>
+    </Match>
 
 </FindBugsFilter>
