@@ -244,11 +244,10 @@ Page-oriented (server-side rendered) projects need the `spring-web-view` module:
 
 | Spring MVC pattern | This framework behavior | Mitigation |
 |--------------------|-------------------------|------------|
-| `forward:` prefix | Not supported | Use `redirect:` or return the view directly |
+| `forward:` prefix | Supported (requires `spring-web-servlet`) | Add `spring-web-servlet` |
 | Thymeleaf `#session` / `#request` | Unavailable | Use model attributes |
-| `redirect:/orders/{id}` path-variable template | Not supported | Concatenate into query explicitly |
 
-**Already aligned, no changes needed**: `@ModelAttribute` parameter auto-merged into model, `@ControllerAdvice @ModelAttribute` providers, `@PathVariable` auto-merge, `BindingResult` auto-merge, local `@ModelAttribute` methods, `redirect:` prefix.
+**Already aligned, no changes needed**: `@ModelAttribute` parameter auto-merged into model, `@ControllerAdvice @ModelAttribute` providers, `@PathVariable` auto-merge, `BindingResult` auto-merge, local `@ModelAttribute` methods, `redirect:` prefix, `redirect:/orders/{id}` path-variable templates.
 
 > Full difference list: [View Rendering](view.md#7-differences-from-spring-mvc).
 

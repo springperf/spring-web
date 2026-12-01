@@ -2,7 +2,7 @@
 
 # 视图渲染（View Rendering）
 
-本框架支持 Spring MVC 风格的服务器端渲染（SSR），内置 Thymeleaf / FreeMarker / Beetl 模板引擎适配，通过 `spring-web-view` 可选模块提供。未引入该模块的 API-first 项目，String 返回值继续保持 JSON 行为；**一旦引入本模块**，无 `@ResponseBody` 的 String 返回值即视为视图名；若应用中存在这类视图方法且没有任何可用的 `ViewResolver`，启动期会直接失败（设置 `spring.web.view.engine=none` 可显式只保留 `redirect:`）。纯 API 项目即使引入本模块且未配置引擎也不会启动失败。
+本框架支持 Spring MVC 风格的服务器端渲染（SSR），内置 Thymeleaf / FreeMarker / Beetl 模板引擎适配，通过 `spring-web-view` 可选模块提供。未引入该模块的 API-first 项目，String 返回值继续保持 JSON 行为；**一旦引入本模块**，无 `@ResponseBody` 的 String 返回值即视为视图名；若应用中存在这类视图方法且没有任何可用的 `ViewResolver`，启动期会直接失败（设置 `spring.web.view.engine=none` 可显式只保留 `redirect:` / `forward:`）。纯 API 项目即使引入本模块且未配置引擎也不会启动失败。
 
 ---
 
@@ -136,7 +136,7 @@ public ModelAndView modelAndView(@RequestParam(defaultValue = "MAV") String name
 
 ### 4. redirect 重定向
 
-视图名前缀 `redirect:` 触发 302 重定向，model 中的标量属性自动序列化为 query 参数：
+视图名前缀 `redirect:` 触发 302 重定向，model 中的非空属性自动序列化为 query 参数（已用于展开 URI 模板变量的属性不再重复出现）：
 
 > 外部目标（`http://`、`https://`、`//host`）原样使用，不会拼 context-path。配置 `spring.web.view.redirect-hosts`（逗号分隔的 host 白名单）后，仅白名单内的 host 会被放行；未配置时不限制。白名单按 URI 的真实 host 判定，`https://trusted.example.com@evil.com` 不会因 userinfo 混淆而被误放行。解析结果按配置串缓存，配置值变更后立即按新值生效（无需重启），不会沿用上一次的解析结果。
 
@@ -147,6 +147,10 @@ public String save(@ModelAttribute UserForm form) {
     return "redirect:/view/hello?name=saved";
 }
 ```
+
+Post/Redirect/Get 用 `RedirectAttributes` 声明参数：`addAttribute` 的普通属性仍拼入 Location 的 query，`addFlashAttribute` 的值存入 session，在重定向目标消费一次后立即清除。flash 的目标由 Location 的路径与 query 共同确定——同一路径的多次 PRG（如 `?tab=1` / `?tab=2`）各自只消费参数完全匹配的那一条，不会串消息；目标请求不带这些参数时该条 flash 保留到过期（默认 3 分钟）。
+
+框架提供的 `org.springframework.web.servlet.support.RequestContextUtils` 仅实现 `getInputFlashMap`、`getOutputFlashMap`、`saveOutputFlashMap` 三个 flash 方法；原生 Spring MVC 的 `getWebApplicationContext`、`getLocale`、`getTimeZone` 等未实现，不能作为完整替代，也不要与 spring-webmvc 混用。
 
 ---
 
@@ -292,25 +296,25 @@ public String jspView(Model model) {
 | `BindingResult` 自动入 model | 校验错误在模板中可见 | ✅ 自动合并（`BindingResult.getTarget` 入 model） | 无迁移成本 |
 | 局部 `@ModelAttribute` 方法 | 同一 Controller 内预置 model | ✅ 支持（自动排除 handler 方法） | 无迁移成本 |
 | `@SessionAttributes` | 跨请求 session model | ✅ 支持（需 `spring-web-servlet` 模块） | 引入 `spring-web-servlet` |
-| `redirect:` 路径变量模板 | `redirect:/orders/{id}` | ❌ 不支持（仅支持 query 拼接） | 显式拼接 |
-| `redirect:` flash 属性（PRG） | `RedirectAttributes` + `FlashMap` | ❌ 不支持 | 改用 query 参数 |
-| `forward:` 前缀 | `RequestDispatcher.forward` | ❌ 不支持（Netty 无 forward 语义） | 改用 `redirect:` 或直接返回视图 |
+| `redirect:` 路径变量模板 | `redirect:/orders/{id}` | ✅ 支持（从 model / `@PathVariable` 取值；path / query / fragment 位置的变量分别按对应 URI 组件编码，query 中的 `&`/`=` 会被转义；已消费变量不再进 query） | 无迁移成本 |
+| `redirect:` flash 属性（PRG） | `RedirectAttributes` + `FlashMap` | ✅ 支持（controller 声明 `RedirectAttributes` 参数，`addFlashAttribute` 写入的属性经 session 在重定向目标恢复一次后清除；`addAttribute` 的普通属性仍拼入 query；`RequestContextUtils.getOutputFlashMap(request)` / `getInputFlashMap(request)` 桥接可用） | 无迁移成本 |
+| `forward:` 前缀 | `RequestDispatcher.forward` | ✅ 支持（需 `spring-web-servlet`：走真实 `RequestDispatcher.forward`、FORWARD 派发类型与 filter 链，model 作为 request attribute） | 引入 `spring-web-servlet` |
 | Thymeleaf `#request` / `#response` / `#session` 表达式对象 | `WebContext` 提供 servlet 对象 | ⚠️ 这些表达式对象自 **Thymeleaf 3.1** 起被官方移除；框架改为把 **session 属性注入上下文变量**（同名时 **model 优先**），Servlet 场景（引入 `spring-web-servlet`）下由 `ServletWebExchangeProvider` 提供**真实** session / principal / cookie | 模板写 `${user}` 而非 `${session.user}`；需要 `IWebExchange` 时见[扩展点 §14](extensions.md) |
-| Content Negotiation（Accept 选视图） | `ContentNegotiationManager` | ❌ 不支持（默认 `text/html`，可由 `View.getContentType()` 或 `spring.freemarker.content-type` 指定） | — |
-| `WebMvcConfigurer.configureViewResolvers` | 配置视图解析器 | ❌ 不支持 | 通过 `@Bean` 注册自定义 `ViewResolver` 或用配置项 |
+| Content Negotiation（Accept 选视图） | `ContentNegotiationManager` | ✅ 支持（`configureContentNegotiation` 注册扩展名→媒体类型后，按 Accept 优先级尝试 `视图名.扩展名`，模板文件即 `视图名.扩展名`（如 `home.json`），命中时用协商媒体类型覆盖 Content-Type；无匹配则回退原视图名） | 快捷配置改用 `mediaType("json", MediaType.APPLICATION_JSON)` |
+| `WebMvcConfigurer.configureViewResolvers` | 配置视图解析器 | ✅ 支持（`registry.viewResolver(...)` 注册的 Spring `ViewResolver` 适配进解析链，`order(...)` 作为默认顺序；`jsp()` 等引擎快捷方法不适用） | 快捷方法改用自定义解析器 |
 | `Map<String,Object>` 参数 | 视为 Model | ❌ 不支持（避免与 `@ModelAttribute` 兜底冲突） | 改用 `Model` 参数 |
 | `BindingAwareModelMap` | 使用的实现类 | 使用 `ExtendedModelMap` | 行为等价，特有方法不可用 |
 
 ### 关键说明
 
-1. **String 双语义由模块引入决定**：不引入 `spring-web-view` 时，String 返回值保持 JSON 行为；一旦引入该模块，无 `@ResponseBody` 的 String 即视为视图名。仅当应用中存在这类视图方法且没有可用 `ViewResolver` 时才在启动期 fail-fast；纯 API 项目未配置引擎不会启动失败。仅使用 `redirect:` 时设 `spring.web.view.engine=none`。
+1. **String 双语义由模块引入决定**：不引入 `spring-web-view` 时，String 返回值保持 JSON 行为；一旦引入该模块，无 `@ResponseBody` 的 String 即视为视图名。仅当应用中存在这类视图方法且没有可用 `ViewResolver` 时才在启动期 fail-fast；纯 API 项目未配置引擎不会启动失败。仅使用 `redirect:` / `forward:` 时设 `spring.web.view.engine=none`。
 2. **线程模型**：模板渲染在 handler 当前线程执行。默认 handler 运行在 `default` 业务线程池；若配置 `pool.default-execute-mode=eventloop` 或方法标注 `@RunInPool(EVENTLOOP)`，渲染会发生在 EventLoop 上，请注意阻塞风险。
 3. **Spring 6.x 类型注意**：Spring 6.x 中 `ModelMap` 不再实现 `Model` 接口，框架统一注入 `ExtendedModelMap`（`ModelMap` 子类且实现 `Model`）以兼容三种参数类型。
 4. **配置刷新边界**：`WebContext.refreshProperties()` 只清属性快照，不重建 `TemplateEngine`；修改 `spring.{thymeleaf,freemarker,beetl}.*` 后需重启。运行期新增或替换模板请用 `invalidateViewCaches()`（见第九节）。
 5. **非法配置启动期拦截**：`spring.web.view.engine`（未知值、`none` 混写）、`spring.thymeleaf.mode`、`spring.freemarker.content-type`、`spring.{engine}.order` 与各布尔配置（`cache` / `enabled`）均在启动期校验，非法值附带配置键与合法取值直接中断启动，不会拖到首次请求才报 500。
 6. **渲染失败语义**：模板渲染中途抛异常时，已写出的部分内容会被丢弃，异常交 `ExceptionRegistry`（500 错误页或异常处理器错误页），不会返回 200 + 半截 HTML。
 7. **Content-Type 与字节编码**：`applyContentType()` 统一决定三条渲染链路的响应头；自定义 Content-Type 未带 charset 时会补上响应实际编码，避免浏览器按自身默认编码解出乱码。
-8. **视图名后缀与绝对 URL**：三个内置引擎都接受「已带后缀」的视图名，`spring.{engine}.suffix` 只在缺失时补齐。模板 `@{...}` 生成的绝对 URL，其 scheme 由 core 的转发头策略（`server.forward-headers-strategy`、`Forwarded` / `X-Forwarded-Proto`）与 TLS 决定，host/port 取自 `Host` 头；无显式端口时按 scheme 取 80 / 443。
+8. **视图名后缀与绝对 URL**：后缀补齐口径与原生 Spring MVC 一致——Thymeleaf 在视图名已带可识别扩展名（`.html`/`.htm`/`.xhtml`/`.xml`/`.txt`/`.js`/`.css`/`.json`/`.rss`/`.atom`）时按原名解析、不再追加后缀，其余情况补 `spring.thymeleaf.suffix`；FreeMarker 与 Beetl 只在视图名不以各自配置后缀结尾时补齐。内容协商使用的模板文件按「视图名.扩展名」命名（如 `home.json`），而非 `home.json.html`；此时模板模式按最终文件名的扩展名判定（`.json`/`.js` → JAVASCRIPT、`.css` → CSS、`.xml` → XML，无已知扩展名才回退 `spring.thymeleaf.mode`），内联表达式按该上下文转义（JAVASCRIPT 模式下字符串值自带引号，模板写 `[[${name}]]` 而非 `"[[${name}]]"`）。模板 `@{...}` 生成的绝对 URL，其 scheme 由 core 的转发头策略（`server.forward-headers-strategy`、`Forwarded` / `X-Forwarded-Proto`）与 TLS 决定，host/port 取自 `Host` 头；无显式端口时按 scheme 取 80 / 443。
 
 ---
 
@@ -353,7 +357,7 @@ public void onTemplateDeployed() {
 
 `ViewResolverRegistry` 由 `WebContext#getWebComponentWithDefault` 懒创建，**不是 Spring Bean**；也可直接对注入的某个 `ViewResolver` Bean 调用 `invalidateCache()`（内置实现同时清模板引擎内部缓存）。`cache=false` 完全不缓存，无需失效。配置刷新不在此列（见第七节关键说明 4）。
 
-**模块定位**：`spring-web-view` 是 SpringMVC 视图层的**兼容适配层**，不是独立的渲染性能层。渲染在 handler 当前线程同步执行，每次渲染会构造 `IWebContext` / `IWebExchange` 适配器，并按需合并 session 变量（无 session 时本模块不复制 model；但 Thymeleaf 自身仍会把上下文变量逐个复制进 exchange 属性表，开销随 model 变量数增长）。输出经 `ViewBodyWriter` 按 128 字符分块编码后直写响应体，不再为每次渲染分配 JDK `StreamEncoder` 的 8 KB 定长缓冲；未提供跨请求的输出缓冲复用、片段缓存、异步渲染与内容协商。生产环境应保持 `cache=true`，并只启用实际使用的引擎以减少解析链探测；高吞吐 SSR 场景建议静态化模板输出或自行实现 `View` 复用渲染结果；配置了 `pool.default-execute-mode=eventloop` 或 `@RunInEventloop` 时，避免在视图方法中做阻塞式渲染。
+**模块定位**：`spring-web-view` 是 SpringMVC 视图层的**兼容适配层**，不是独立的渲染性能层。渲染在 handler 当前线程同步执行，每次渲染会构造 `IWebContext` / `IWebExchange` 适配器，并按需合并 session 变量（无 session 时本模块不复制 model；但 Thymeleaf 自身仍会把上下文变量逐个复制进 exchange 属性表，开销随 model 变量数增长）。输出经 `ViewBodyWriter` 按 128 字符分块编码后直写响应体，不再为每次渲染分配 JDK `StreamEncoder` 的 8 KB 定长缓冲；未提供跨请求的输出缓冲复用、片段缓存与异步渲染。生产环境应保持 `cache=true`，并只启用实际使用的引擎以减少解析链探测；高吞吐 SSR 场景建议静态化模板输出或自行实现 `View` 复用渲染结果；配置了 `pool.default-execute-mode=eventloop` 或 `@RunInEventloop` 时，避免在视图方法中做阻塞式渲染。
 
 **引擎依赖边界**：`WebExchangeProvider` / `PerfWebExchange` 等 exchange 适配直接实现 Thymeleaf 的 `org.thymeleaf.web.*` 接口。即使只使用 FreeMarker / Beetl / JSP，classpath 上也需要 `thymeleaf`（各引擎依赖均为 `provided`，需显式引入）；Servlet 场景的真实 session / principal 桥接同样依赖该抽象。
 

@@ -157,11 +157,4 @@ public final class ViewProperties {
     public static String withSuffix(String viewName, String suffix) {
         return suffix == null || suffix.isEmpty() || viewName.endsWith(suffix) ? viewName : viewName + suffix;
     }
-
-    /** 去掉视图名已带的后缀（Thymeleaf 的 TemplateEngine 会自行补后缀，须传纯模板名）。 */
-    public static String withoutSuffix(String viewName, String suffix) {
-        return suffix != null && !suffix.isEmpty() && viewName.endsWith(suffix)
-                ? viewName.substring(0, viewName.length() - suffix.length())
-                : viewName;
-    }
 }

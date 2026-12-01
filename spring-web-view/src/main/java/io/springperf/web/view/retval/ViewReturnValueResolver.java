@@ -10,6 +10,7 @@ import io.springperf.web.core.retval.ReturnValueResolver;
 import io.springperf.web.core.model.ModelContext;
 import io.springperf.web.http.WebServerHttpRequest;
 import io.springperf.web.http.WebServerHttpResponse;
+import io.springperf.web.view.ForwardView;
 import io.springperf.web.view.RedirectView;
 import io.springperf.web.view.View;
 import io.springperf.web.view.ViewProperties;
@@ -35,10 +36,11 @@ public class ViewReturnValueResolver extends BaseWebComponent implements ReturnV
     /** Content-Type 由自定义 View 提供时可能来自外部输入，缓存设上限，超限整体清空。 */
     private static final int MAX_MEDIA_TYPE_CACHE_SIZE = 64;
     private static final ConcurrentMap<String, MediaType> MEDIA_TYPE_CACHE = new ConcurrentHashMap<>();
-    /** redirect: 目标通常稳定但可能含动态路径，缓存设上限。 */
-    private static final int MAX_REDIRECT_CACHE_SIZE = 256;
+    /** redirect: / forward: 目标通常稳定但可能含动态路径，缓存设上限。 */
+    private static final int MAX_SPECIAL_VIEW_CACHE_SIZE = 256;
 
     private final ConcurrentMap<String, RedirectView> redirectViews = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, ForwardView> forwardViews = new ConcurrentHashMap<>();
 
     private ViewResolverRegistry viewResolverRegistry;
 
@@ -60,7 +62,7 @@ public class ViewReturnValueResolver extends BaseWebComponent implements ReturnV
         boolean hasResolvers = viewResolverRegistry.hasViewResolvers();
         List<String> unresolvedViewMethods = new ArrayList<>();
         for (PathMappingContext mapping : mappingRegistry.getMappingContextList()) {
-            if (mapping.getMethod().getReturnType() != String.class) {
+            if (!ViewResolverRegistry.isViewNameMethod(mapping.getMethod())) {
                 continue;
             }
             if (ViewResolverRegistry.hasResponseBody(mapping.getMethod(), mapping.getUserClass())) {
@@ -72,17 +74,17 @@ public class ViewReturnValueResolver extends BaseWebComponent implements ReturnV
             }
         }
         if (!unresolvedViewMethods.isEmpty() && !hasResolvers) {
-            // 显式 engine=none：仅 redirect: 场景（无需模板引擎），跳过 fail-fast
+            // 显式 engine=none：redirect:/forward: 场景无需模板引擎，跳过 fail-fast
             if (isViewEngineDisabled()) {
                 log.warn(
                         "spring.web.view.engine=none configured, but {} view-name method(s) "
-                                + "exist and will only support redirect: view names: {}",
+                                + "exist and will only support redirect:/forward: view names: {}",
                         unresolvedViewMethods.size(), unresolvedViewMethods);
             } else {
                 throw new IllegalStateException("View methods detected but no ViewResolver registered. "
                         + "Add a template engine dependency (thymeleaf/freemarker) to the project, "
-                        + "or set spring.web.view.engine=none if only redirect: is used. " + "Affected methods: "
-                        + unresolvedViewMethods);
+                        + "or set spring.web.view.engine=none if only redirect:/forward: is used. "
+                        + "Affected methods: " + unresolvedViewMethods);
             }
         }
     }
@@ -90,7 +92,8 @@ public class ViewReturnValueResolver extends BaseWebComponent implements ReturnV
     /**
      * 是否显式禁用了全部内置模板引擎（{@code spring.web.view.engine=none}）。
      * <p>
-     * 此时仅支持 {@code redirect:} 视图名，无模板引擎时不应触发 fail-fast。 配置取值的合法性由 {@link ViewProperties#parseEngines(String)} 统一校验。
+     * 此时仅支持 {@code redirect:} / {@code forward:} 视图名，无模板引擎时不应触发 fail-fast。 配置取值的合法性由
+     * {@link ViewProperties#parseEngines(String)} 统一校验。
      * </p>
      */
     private boolean isViewEngineDisabled() {
@@ -139,7 +142,8 @@ public class ViewReturnValueResolver extends BaseWebComponent implements ReturnV
      */
     public static void applyContentType(View view, WebServerHttpResponse resp) {
         HttpHeaders headers = resp.getHeaders();
-        if (view instanceof RedirectView) {
+        // redirect/forward 都没有自己的响应体，Content-Type 由目标响应决定
+        if (view instanceof RedirectView || view instanceof ForwardView) {
             headers.remove(HttpHeaders.CONTENT_TYPE);
             return;
         }
@@ -211,10 +215,22 @@ public class ViewReturnValueResolver extends BaseWebComponent implements ReturnV
                 return cached;
             }
             RedirectView created = new RedirectView(viewName.substring(9));
-            if (redirectViews.size() >= MAX_REDIRECT_CACHE_SIZE) {
+            if (redirectViews.size() >= MAX_SPECIAL_VIEW_CACHE_SIZE) {
                 redirectViews.clear();
             }
             RedirectView existing = redirectViews.putIfAbsent(viewName, created);
+            return existing != null ? existing : created;
+        }
+        if (viewName.startsWith("forward:")) {
+            ForwardView cached = forwardViews.get(viewName);
+            if (cached != null) {
+                return cached;
+            }
+            ForwardView created = new ForwardView(viewName.substring(8));
+            if (forwardViews.size() >= MAX_SPECIAL_VIEW_CACHE_SIZE) {
+                forwardViews.clear();
+            }
+            ForwardView existing = forwardViews.putIfAbsent(viewName, created);
             return existing != null ? existing : created;
         }
         return viewResolverRegistry.resolve(viewName, req);

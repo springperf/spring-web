@@ -3,6 +3,7 @@ package io.springperf.web.autoconfigure;
 import io.springperf.web.context.WebContext;
 import io.springperf.web.core.filter.WebFilter;
 import io.springperf.web.core.filter.WebFilterRegistration;
+import io.springperf.web.core.view.ForwardDispatcher;
 import io.springperf.web.support.SupportDispatcherHandler;
 import io.springperf.web.support.arg.provider.HttpServletRequestProvider;
 import io.springperf.web.support.arg.provider.HttpServletResponseProvider;
@@ -13,6 +14,7 @@ import io.springperf.web.support.arg.provider.SessionStatusArgumentResolverProvi
 import io.springperf.web.support.arg.provider.WebRequestArgumentResolverProvider;
 import io.springperf.web.support.context.SessionScopeBeanFactoryPostProcessor;
 import io.springperf.web.support.model.SessionAttributesInterceptor;
+import io.springperf.web.support.servlet.ServletForwardDispatcher;
 import io.springperf.web.support.servlet.SupportServletRegistry;
 import io.springperf.web.support.servlet.context.PerfServletContext;
 import io.springperf.web.support.servlet.filter.FilterWrapper;
@@ -201,6 +203,20 @@ public class SpringWebServletAutoConfiguration implements ApplicationContextAwar
         SupportServletRegistry registry = new SupportServletRegistry();
         webContext.registerWebComponent(registry);
         return registry;
+    }
+
+    /**
+     * 让 {@code forward:} 视图名走真实的 RequestDispatcher.forward 语义（含 FORWARD filter 链）。
+     * <p>
+     * 按接口类型判缺失：应用自定义的 {@link ForwardDispatcher} 实现应当顶替本实现，而不是两个同时注册到 WebContext（同时注册时谁生效取决于注册顺序）。
+     * </p>
+     */
+    @Bean
+    @ConditionalOnMissingBean(ForwardDispatcher.class)
+    public ServletForwardDispatcher servletForwardDispatcher(WebContext webContext) {
+        ServletForwardDispatcher dispatcher = new ServletForwardDispatcher();
+        webContext.registerWebComponent(dispatcher);
+        return dispatcher;
     }
 
     @Override

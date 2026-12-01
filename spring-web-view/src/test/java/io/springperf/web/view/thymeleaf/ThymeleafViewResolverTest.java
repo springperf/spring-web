@@ -86,6 +86,31 @@ class ThymeleafViewResolverTest {
     }
 
     @Test
+    void viewRender_nameWithRecognizedExtension_rendersThatTemplateAsIs() throws Exception {
+        // 与原生 Spring MVC 一致：视图名已带可识别扩展名（.json/.xml/...）时按原名解析，不再追加 .html。
+        ThymeleafViewResolver resolver = buildResolver();
+        View view = resolver.resolveViewName("hello.json", Locale.US, mock(WebServerHttpRequest.class));
+        assertNotNull(view, "hello.json 应解析到 templates/hello.json");
+
+        WebServerHttpRequest req = mock(WebServerHttpRequest.class);
+        when(req.getLocale()).thenReturn(Locale.US);
+        WebContext wc = mock(WebContext.class);
+        when(wc.getContextPath()).thenReturn("");
+        when(req.getWebContext()).thenReturn(wc);
+        WebServerHttpResponse resp = mock(WebServerHttpResponse.class);
+        when(resp.getCharacterEncoding()).thenReturn(StandardCharsets.UTF_8);
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        when(resp.getBody()).thenReturn(body);
+
+        Map<String, Object> model = new HashMap<>();
+        model.put("name", "JsonView");
+        view.render(model, req, resp);
+
+        String output = new String(body.toByteArray(), StandardCharsets.UTF_8);
+        assertTrue(output.contains("\"name\":\"JsonView\""), "带可识别扩展名的视图名应渲染 hello.json: " + output);
+    }
+
+    @Test
     void viewRender_nameWithSuffix_rendersSameTemplate() throws Exception {
         ThymeleafViewResolver resolver = buildResolver();
         View view = resolver.resolveViewName("hello.html", Locale.US, mock(WebServerHttpRequest.class));
@@ -108,6 +133,31 @@ class ThymeleafViewResolverTest {
         String output = new String(body.toByteArray(), StandardCharsets.UTF_8);
         assertTrue(output.contains("Hello, <span>Suffix</span>!"),
                 "TemplateEngine 必须收到去掉后缀的模板名，否则会去找 hello.html.html: " + output);
+    }
+
+    @Test
+    void viewRender_nonStandardSuffix_rendersTheCheckedResource() throws Exception {
+        // 非标准后缀（Thymeleaf 不识别的扩展名）下，存在性检查算出的 hello.tpl
+        // 必须与引擎实际渲染的资源一致；否则会「检查命中、渲染找 hello.tpl.tpl」。
+        when(props.get(ViewProperties.THYMELEAF_SUFFIX, ViewProperties.THYMELEAF_SUFFIX_DEFAULT)).thenReturn(".tpl");
+        ThymeleafViewResolver resolver = buildResolver();
+        View view = resolver.resolveViewName("hello", Locale.US, mock(WebServerHttpRequest.class));
+        assertNotNull(view, "templates/hello.tpl 应能被解析");
+
+        WebServerHttpRequest req = mock(WebServerHttpRequest.class);
+        when(req.getLocale()).thenReturn(Locale.US);
+        WebContext wc = mock(WebContext.class);
+        when(wc.getContextPath()).thenReturn("");
+        when(req.getWebContext()).thenReturn(wc);
+        WebServerHttpResponse resp = mock(WebServerHttpResponse.class);
+        when(resp.getCharacterEncoding()).thenReturn(StandardCharsets.UTF_8);
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        when(resp.getBody()).thenReturn(body);
+
+        view.render(Map.of("name", "Tpl"), req, resp);
+
+        String output = new String(body.toByteArray(), StandardCharsets.UTF_8);
+        assertTrue(output.contains("Tpl, <span>Tpl</span>!"), "非标准后缀下必须渲染 hello.tpl，而不是 hello.tpl.tpl: " + output);
     }
 
     @Test

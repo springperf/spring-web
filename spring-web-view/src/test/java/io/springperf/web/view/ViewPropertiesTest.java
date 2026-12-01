@@ -53,13 +53,6 @@ class ViewPropertiesTest {
     }
 
     @Test
-    void withoutSuffix_stripsOnlyWhenPresent() {
-        assertEquals("hello", ViewProperties.withoutSuffix("hello.html", ".html"));
-        assertEquals("hello", ViewProperties.withoutSuffix("hello", ".html"));
-        assertEquals("hello.html", ViewProperties.withoutSuffix("hello.html", ""));
-    }
-
-    @Test
     void parseEngines_unknownValue_failsFast() {
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> ViewProperties.parseEngines("thymeleaf,typo"));
