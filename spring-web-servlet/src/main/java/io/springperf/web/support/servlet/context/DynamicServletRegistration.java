@@ -6,6 +6,9 @@ import jakarta.servlet.ServletRegistration;
 import jakarta.servlet.ServletSecurityElement;
 import lombok.extern.slf4j.Slf4j;
 
+import io.springperf.web.support.servlet.JspFileServlet;
+import io.springperf.web.util.ServletFilterPatternUtils;
+
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -63,6 +66,15 @@ public class DynamicServletRegistration implements ServletRegistration.Dynamic {
         Set<String> conflicts = new LinkedHashSet<>();
         for (String urlPattern : urlPatterns) {
             String pattern = validatePattern(urlPattern);
+            // JspFileServlet 靠 forward 到 jspFile 渲染；若 URL 映射覆盖了它自己的 JSP，forward 会再次命中本 servlet。
+            // 注册期就拒绝，避免首次请求才抛异常。
+            if (servlet instanceof JspFileServlet) {
+                String jspFile = ((JspFileServlet) servlet).getJspFile();
+                if (ServletFilterPatternUtils.matches(pattern, jspFile)) {
+                    throw new IllegalArgumentException("JspFileServlet '" + name + "' mapped to pattern '" + pattern
+                            + "' which covers its own JSP file '" + jspFile + "'; map it to a different URL");
+                }
+            }
             if (servletContext.isUrlPatternTaken(pattern, name)) {
                 conflicts.add(pattern);
                 continue;

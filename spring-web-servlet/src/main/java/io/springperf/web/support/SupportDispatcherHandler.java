@@ -1,6 +1,8 @@
 package io.springperf.web.support;
 
 import io.springperf.web.core.DispatcherHandler;
+import io.springperf.web.core.filter.DispatcherType;
+import io.springperf.web.core.mapping.MappingResult;
 import io.springperf.web.http.WebServerHttpRequest;
 import io.springperf.web.http.WebServerHttpResponse;
 import io.springperf.web.http.WebServerHttpResponseWrapper;
@@ -56,16 +58,35 @@ public class SupportDispatcherHandler extends DispatcherHandler {
     }
 
     /**
-     * 将请求转发到指定路径，重新走映射和 dispatch（跳过 filter 链）。 由 {@link jakarta.servlet.RequestDispatcher#forward} 调用。
+     * 将请求转发到指定路径，重新走映射和 dispatch，但不执行嵌套 filter 链（等价于 REQUEST 链内直达）。
+     * <p>
+     * 仅供「只做重映射、不参与派发语义」的调用方使用；Servlet 侧的 {@code RequestDispatcher#forward}、异步 {@code AsyncContext#dispatch}
+     * 一律走带派发类型的重载，否则 FORWARD / ASYNC 映射的 filter 会被跳过。
+     * </p>
      */
     public void forward(WebServerHttpRequest req, WebServerHttpResponse resp, String forwardPath) {
+        forward(req, resp, forwardPath, null);
+    }
+
+    /**
+     * 将请求转发到指定路径，重新走映射和 dispatch，并按 {@code dispatchType} 执行对应派发类型的 filter 链。
+     *
+     * @param dispatchType
+     *            本次派发的类型；{@code null} 表示不执行嵌套 filter 链
+     */
+    public void forward(WebServerHttpRequest req, WebServerHttpResponse resp, String forwardPath,
+            DispatcherType dispatchType) {
         ForwardWebServerHttpRequest wrappedReq = new ForwardWebServerHttpRequest(req, forwardPath);
-        io.springperf.web.core.mapping.MappingResult newResult = mappingRegistry.mapping(wrappedReq);
+        // mapping() 内部会写入 MappingResult，必须在其之前保存外层值，否则 finally 会把目标映射留在外层请求上
+        MappingResult previousResult = MappingResult.get(req);
+        MappingResult newResult = mappingRegistry.mapping(wrappedReq);
+        MappingResult.set(wrappedReq, newResult);
         LocaleContext savedLocale = LocaleContextHolder.getLocaleContext();
         ServletRequestAttributes savedRequest = (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
         try {
-            handleAfterFilter(wrappedReq, resp, newResult);
+            dispatchThroughFilters(wrappedReq, resp, newResult, dispatchType);
         } finally {
+            MappingResult.set(wrappedReq, previousResult);
             if (savedLocale != null) {
                 LocaleContextHolder.setLocaleContext(savedLocale, this.threadContextInheritable);
             } else {
@@ -80,17 +101,33 @@ public class SupportDispatcherHandler extends DispatcherHandler {
     }
 
     /**
-     * 将请求包含到指定路径，目标 handler 的输出追加到当前响应 body。 由 {@link jakarta.servlet.RequestDispatcher#include} 调用。
+     * 将请求包含到指定路径，目标 handler 的输出追加到当前响应 body，不执行嵌套 filter 链。
+     * <p>
+     * 同 {@link #forward(WebServerHttpRequest, WebServerHttpResponse, String)}：Servlet 侧的
+     * {@code RequestDispatcher#include} 走带派发类型的重载，才能让 INCLUDE 映射的 filter 生效。
+     * </p>
      */
     public void include(WebServerHttpRequest req, WebServerHttpResponse resp, String includePath) {
+        include(req, resp, includePath, null);
+    }
+
+    /**
+     * 将请求包含到指定路径，目标 handler 的输出追加到当前响应 body，并按 {@code dispatchType} 执行对应派发类型的 filter 链。
+     */
+    public void include(WebServerHttpRequest req, WebServerHttpResponse resp, String includePath,
+            DispatcherType dispatchType) {
         ForwardWebServerHttpRequest wrappedReq = new ForwardWebServerHttpRequest(req, includePath);
-        io.springperf.web.core.mapping.MappingResult newResult = mappingRegistry.mapping(wrappedReq);
+        // 同 forward：先保存外层映射，再做目标映射，避免嵌套派发污染外层请求
+        MappingResult previousResult = MappingResult.get(req);
+        MappingResult newResult = mappingRegistry.mapping(wrappedReq);
+        MappingResult.set(wrappedReq, newResult);
         IncludeResponseWrapper includeResp = new IncludeResponseWrapper(resp);
         LocaleContext savedLocale = LocaleContextHolder.getLocaleContext();
         ServletRequestAttributes savedRequest = (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
         try {
-            handleAfterFilter(wrappedReq, includeResp, newResult);
+            dispatchThroughFilters(wrappedReq, includeResp, newResult, dispatchType);
         } finally {
+            MappingResult.set(wrappedReq, previousResult);
             if (savedLocale != null) {
                 LocaleContextHolder.setLocaleContext(savedLocale, this.threadContextInheritable);
             } else {
@@ -100,6 +137,30 @@ public class SupportDispatcherHandler extends DispatcherHandler {
                 RequestContextHolder.setRequestAttributes(savedRequest, this.threadContextInheritable);
             } else {
                 RequestContextHolder.resetRequestAttributes();
+            }
+        }
+    }
+
+    /** 按传入的派发类型执行 filter 链；{@code null} 或 REQUEST 时保持原有的直达 handler 行为。 */
+    private void dispatchThroughFilters(WebServerHttpRequest req, WebServerHttpResponse resp, MappingResult result,
+            DispatcherType type) {
+        if (type == null || type == DispatcherType.REQUEST || webFilterRegistry == null) {
+            handleAfterFilter(req, resp, result);
+            return;
+        }
+        try {
+            webFilterRegistry.doFilter(req, resp, type);
+        } catch (Throwable ex) {
+            // 与 DispatcherHandler.handleWithFilter 对称：filter 抛异常时 handler 未执行，
+            // handleAfterFilter 不会初始化上下文，这里必须补齐异常处理与 afterCompletion / 事件 / flush。
+            boolean initContext = initContextHolders(req, resp);
+            try {
+                handleException(ex, req, resp);
+                finishFilterException(req, resp, result, ex);
+            } finally {
+                if (initContext) {
+                    removeContextHolders(req, resp);
+                }
             }
         }
     }
