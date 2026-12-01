@@ -1,11 +1,14 @@
 package io.springperf.webtest;
 
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.validation.BindingResult;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.context.request.async.DeferredResult;
 import org.springframework.web.servlet.ModelAndView;
+import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
 @Controller
 @RequestMapping("/view")
@@ -26,6 +29,77 @@ public class ViewController {
     @GetMapping("/redirect")
     public String redirect() {
         return "redirect:hello?name=redirected";
+    }
+
+    @GetMapping("/redirect-template/{id}")
+    public String redirectTemplate(@PathVariable String id, Model model) {
+        model.addAttribute("q", "kept");
+        return "redirect:hello/{id}";
+    }
+
+    @GetMapping("/forward")
+    public String forward(Model model) {
+        model.addAttribute("name", "Forwarded");
+        return "forward:/view/forward-target";
+    }
+
+    @GetMapping("/forward-target")
+    public String forwardTarget(HttpServletRequest request, Model model) {
+        // 目标应能以 Servlet request attribute 读到 forward 前的 model（对齐 Spring MVC）
+        model.addAttribute("message", "request-attr=" + request.getAttribute("name"));
+        return "hello";
+    }
+
+    @GetMapping("/flash-set")
+    public String flashSet(RedirectAttributes redirectAttributes) {
+        redirectAttributes.addAttribute("ordinary", "in-query");
+        redirectAttributes.addFlashAttribute("flashMessage", "survived-redirect");
+        return "redirect:/view/flash-show";
+    }
+
+    @PostMapping("/flash-post")
+    public String flashPost(RedirectAttributes redirectAttributes) {
+        redirectAttributes.addAttribute("ordinary", "from-post");
+        redirectAttributes.addFlashAttribute("flashMessage", "posted-redirect");
+        return "redirect:/view/flash-show";
+    }
+
+    @GetMapping("/flash-mav")
+    public ModelAndView flashMav(RedirectAttributes redirectAttributes) {
+        redirectAttributes.addAttribute("ordinary", "from-mav");
+        redirectAttributes.addFlashAttribute("flashMessage", "mav-redirect");
+        return new ModelAndView("redirect:/view/flash-show");
+    }
+
+    @GetMapping("/flash-async")
+    public DeferredResult<String> flashAsync(RedirectAttributes redirectAttributes) {
+        redirectAttributes.addAttribute("ordinary", "from-async");
+        redirectAttributes.addFlashAttribute("flashMessage", "async-redirect");
+        DeferredResult<String> result = new DeferredResult<>(5000L);
+        new Thread(() -> {
+            try {
+                Thread.sleep(50);
+            } catch (InterruptedException ignored) {
+            }
+            result.setResult("redirect:/view/flash-show");
+        }).start();
+        return result;
+    }
+
+    @GetMapping("/flash-show")
+    public String flashShow(@RequestParam(value = "ordinary", required = false) String ordinary, Model model) {
+        model.addAttribute("ordinary", ordinary);
+        return "flash-show";
+    }
+
+    @GetMapping("/spring-view-bridge")
+    public String springViewBridge() {
+        return "spring-view-e2e";
+    }
+
+    @GetMapping("/negotiated")
+    public String negotiated() {
+        return "negotiated";
     }
 
     @GetMapping("/mav")
