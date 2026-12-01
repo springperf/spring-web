@@ -298,6 +298,7 @@ public abstract class BaseWebServerHttpResponse implements WebServerHttpResponse
         return handled.compareAndSet(false, true);
     }
 
+    @Override
     public void resetHandled() {
         handled.set(false);
     }

@@ -7,6 +7,7 @@ import io.springperf.web.context.WebContext;
 import io.springperf.web.core.arg.ArgumentResolverRegistry;
 import io.springperf.web.core.async.AsyncSupportRegistry;
 import io.springperf.web.core.async.AsyncSupportUtils;
+import io.springperf.web.core.async.PerfAsyncWebRequest;
 import io.springperf.web.core.cors.CorsRegistry;
 import io.springperf.web.core.cors.CorsUtils;
 import io.springperf.web.core.exception.ExceptionRegistry;
@@ -22,8 +23,6 @@ import io.springperf.web.core.metrics.NoOpWebMetrics;
 import io.springperf.web.core.metrics.WebMetrics;
 import io.springperf.web.core.pool.BizPoolRegistry;
 import io.springperf.web.core.retval.ReturnValueResolverRegistry;
-import io.springperf.web.http.BaseWebServerHttpResponse;
-import io.springperf.web.http.RequestAttribute;
 import io.springperf.web.http.WebServerHttpRequest;
 import io.springperf.web.http.WebServerHttpResponse;
 import io.springperf.web.server.HttpHandler;
@@ -61,7 +60,6 @@ public class DispatcherHandler extends BaseWebComponent implements HttpHandler {
 
     /** Locale 解析配置（{@code spring.web.locale} / {@code locale-resolver} / {@code locale-bind}），启动期预解析。 */
     private LocaleConfig localeConfig = LocaleConfig.DEFAULT;
-
     /**
      * {@code spring.mvc.publish-request-handled-events}：请求处理完成后是否发布
      * {@code ServletRequestHandledEvent}。默认 {@code false}（无监听方时每请求发布纯属开销）。
@@ -83,9 +81,6 @@ public class DispatcherHandler extends BaseWebComponent implements HttpHandler {
     private boolean dispatchError = true;
     private boolean dispatchOptions = true;
     private boolean dispatchTrace = true;
-
-    private static final RequestAttribute<Long> METRICS_START_ATTR =
-            RequestAttribute.createAttribute(Long.class);
 
     @Override
     public void initWithWebContext(WebContext webContext) {
@@ -389,8 +384,8 @@ public class DispatcherHandler extends BaseWebComponent implements HttpHandler {
         }
     }
 
-    /** Filter 链异常的收尾：handler 未执行，按 Spring 语义不调 postHandle。 */
-    private void finishFilterException(WebServerHttpRequest req, WebServerHttpResponse resp,
+    /** Filter 链异常的收尾：handler 未执行，按 Spring 语义不调 postHandle。子类派发路径（非 REQUEST filter 链）也复用此收尾。 */
+    protected void finishFilterException(WebServerHttpRequest req, WebServerHttpResponse resp,
             MappingResult mappingResult, Throwable ex) {
         try {
             interceptorRegistry.afterCompletion(req, resp, ex);
@@ -439,9 +434,11 @@ public class DispatcherHandler extends BaseWebComponent implements HttpHandler {
         } finally {
             if (AsyncSupportUtils.isAsyncRequest(req)) {
                 interceptorRegistry.afterConcurrentHandlingStarted(req, resp);
-                req.getRequestContext().setAttribute(METRICS_START_ATTR, start);
+                // 起始时间挂到已绑定的异步持有者上：同步请求不必为它占用类型化属性槽
+                PerfAsyncWebRequest asyncWebRequest = AsyncSupportUtils.getAsyncWebRequest(req, resp);
+                asyncWebRequest.setMetricsStartNanos(start);
                 try {
-                    AsyncSupportUtils.getAsyncWebRequest(req, resp).executeAsyncReadyCallback();
+                    asyncWebRequest.executeAsyncReadyCallback();
                 } catch (Throwable ex) {
                     handleException(ex, req, resp);
                 }
@@ -519,8 +516,7 @@ public class DispatcherHandler extends BaseWebComponent implements HttpHandler {
     /** 异步请求是否仍处于挂起状态（已启动但尚未完成/派发结果）。 */
     private static boolean isAsyncStillPending(WebServerHttpRequest req) {
         try {
-            io.springperf.web.core.async.PerfAsyncWebRequest async = req.getRequestContext()
-                    .getAttribute(AsyncSupportUtils.WEB_ASYNC_REQUEST_ATTRIBUTE);
+            io.springperf.web.core.async.PerfAsyncWebRequest async = AsyncSupportUtils.getAsyncWebRequestOrNull(req);
             // DISPATCHED（结果已派发、响应仍在写出/流式发送中）同样属「尚未结束」：
             // 此时收尾若调用 endStream() 会与 StreamSender 争写终止块（双写 → 编码器 state: 0）
             return async != null && (async.isAsyncStarted() || async.isAsyncDispatched());
@@ -544,14 +540,47 @@ public class DispatcherHandler extends BaseWebComponent implements HttpHandler {
         resp.flush();
     }
 
-    public void asyncDispatch(WebServerHttpRequest req, WebServerHttpResponse resp, Object concurrentResult) {
-        // Reset the handled flag — the initial request processing marked the response
-        // as handled when the Callable/DeferredResult return value was resolved, but
-        // the actual body hasn't been written yet.
-        if (resp instanceof BaseWebServerHttpResponse) {
-            ((BaseWebServerHttpResponse) resp).resetHandled();
+    /**
+     * 异步重放：先执行异步结果 filter 链（只含声明参与异步的 filter），再写并发结果。
+     * <p>
+     * 异步结果链走独立的 {@code WebFilterRegistry#doAsyncFilter}，不复用带派发类型的 REQUEST/FORWARD/INCLUDE 链—— 后者以
+     * {@code handleAfterFilter} 为末端并会重做 handler 映射；异步链末端固定为 {@link #asyncDispatchBody}，并发结果由末端从请求上已绑定的
+     * {@link PerfAsyncWebRequest} 直接读取（结果唯一来源，无需参数传递或二次绑定）。
+     * </p>
+     */
+    public void asyncDispatch(WebServerHttpRequest req, WebServerHttpResponse resp) {
+        // 复位必须发生在 filter 链之前：初次解析已把响应标记 handled，而异步 filter 会读写响应
+        // （包装、flush、短路），且 filter 抛异常时 @ExceptionHandler 遇到 handled=true 会直接早退
+        // （空 200）。走接口方法而非判断具体类型：包装器会把复位级联到真正持有标记的响应上。
+        resp.resetHandled();
+        if (webFilterRegistry != null) {
+            try {
+                webFilterRegistry.doAsyncFilter(req, resp);
+            } catch (Throwable ex) {
+                // 与 handleWithFilter 对称：ASYNC filter 抛异常时 handler 不在本链执行，
+                // 按 Spring 语义只做 afterCompletion（不调 postHandle），并补事件发布与 flush。
+                // handleAfterFilter 不会执行，故此处必须自行初始化/清理上下文，
+                // 否则异常处理器与拦截器在异步完成线程上读到空 ThreadLocal。
+                boolean initContext = initContextHolders(req, resp);
+                try {
+                    handleException(ex, req, resp);
+                    finishFilterException(req, resp, MappingResult.get(req), ex);
+                } finally {
+                    if (initContext) {
+                        removeContextHolders(req, resp);
+                    }
+                }
+            }
+            return;
         }
+        asyncDispatchBody(req, resp);
+    }
 
+    /** 异步链的固定末端：从请求上已绑定的异步持有者读取并发结果、收尾并记指标。 */
+    public void asyncDispatchBody(WebServerHttpRequest req, WebServerHttpResponse resp) {
+        // handled 复位已由 asyncDispatch 在 filter 链之前完成（见该方法注释）
+        PerfAsyncWebRequest asyncWebRequest = AsyncSupportUtils.getAsyncWebRequestOrNull(req);
+        Object concurrentResult = asyncWebRequest != null ? asyncWebRequest.getConcurrentResult() : null;
         Object result = null;
         Throwable exception = null;
         try {
@@ -576,12 +605,10 @@ public class DispatcherHandler extends BaseWebComponent implements HttpHandler {
             }
         } finally {
             invokeWithRealResult(req, resp, result, exception);
-            Long start = req.getRequestContext().getAttribute(METRICS_START_ATTR);
-            if (start != null) {
+            if (asyncWebRequest != null && asyncWebRequest.hasMetricsStart()) {
                 PathMappingContext ctx = PathMappingContext.get(req);
-                metrics.recordRequest(req.getMethodValue(),
-                        ctx != null ? ctx.getPathRule() : null,
-                        resp.getStatus().value(), metrics.getNanoTime() - start);
+                metrics.recordRequest(req.getMethodValue(), ctx != null ? ctx.getPathRule() : null,
+                        resp.getStatus().value(), metrics.getNanoTime() - asyncWebRequest.getMetricsStartNanos());
             }
         }
     }

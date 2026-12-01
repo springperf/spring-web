@@ -40,4 +40,46 @@ public interface WebFilter extends WebComponent {
     default int getOrder() {
         return defaultOrder;
     }
+
+    /**
+     * 是否参与初次 REQUEST 过滤链。框架原生 {@code WebFilter} 默认参与。
+     */
+    default boolean runOnRequestDispatch() {
+        return true;
+    }
+
+    /**
+     * 是否参与 FORWARD 派发的过滤链。默认不参与。
+     */
+    default boolean runOnForwardDispatch() {
+        return false;
+    }
+
+    /**
+     * 是否参与 INCLUDE 派发的过滤链。默认不参与。
+     */
+    default boolean runOnIncludeDispatch() {
+        return false;
+    }
+
+    /**
+     * 是否参与框架异步结果链（Callable / DeferredResult 完成后的结果写回）。
+     * <p>
+     * 这是框架自有语义，末端固定为结果写回，不重新做 handler 映射；原生 {@code WebFilter} 默认不参与，Servlet Filter 适配器默认参与。 与
+     * {@link #runOnServletAsyncDispatch()} 是两个独立语义，不要互相替代。
+     * </p>
+     */
+    default boolean runOnAsyncResultDispatch() {
+        return false;
+    }
+
+    /**
+     * 是否参与 Servlet {@code AsyncContext.dispatch(path)} 派发的过滤链。
+     * <p>
+     * 该派发会重新映射目标 handler，末端是正常 handler 处理；原生 {@code WebFilter} 默认不参与，Servlet Filter 适配器按声明的 {@code dispatcherTypes} 决定。
+     * </p>
+     */
+    default boolean runOnServletAsyncDispatch() {
+        return false;
+    }
 }

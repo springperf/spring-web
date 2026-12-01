@@ -32,6 +32,8 @@ public class WebServerHttpResponseWrapper implements WebServerHttpResponse {
     @Override public void setWriteRespEventListener(WriteRespEventListener writeRespEventListener) { response.setWriteRespEventListener(writeRespEventListener); }
     @Override public void addWriteRespEventListener(WriteRespEventListener writeRespEventListener) { response.addWriteRespEventListener(writeRespEventListener); }
     @Override public boolean setHandled() { return response.setHandled(); }
+    /** 委托复位：异步 dispatch 拿到的是包装器时，handled 标记在委托对象上，不级联会导致目标 handler 写入被跳过。 */
+    @Override public void resetHandled() { response.resetHandled(); }
     @Override public void sendError(HttpStatus statusCode) { response.sendError(statusCode); }
     @Override public void sendError(HttpStatus statusCode, String message) { response.sendError(statusCode, message); }
     @Override public void sendError(HttpStatus statusCode, String message, Throwable cause, boolean includeStacktraceOnParam,

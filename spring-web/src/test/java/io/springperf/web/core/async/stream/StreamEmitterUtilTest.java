@@ -1,8 +1,8 @@
 package io.springperf.web.core.async.stream;
 
 import io.springperf.web.core.async.AsyncSupportRegistry;
-import io.springperf.web.core.async.AsyncSupportUtils;
 import io.springperf.web.core.async.PerfAsyncWebRequest;
+import io.springperf.web.http.RequestAttribute;
 import io.springperf.web.http.RequestContext;
 import io.springperf.web.http.WebServerHttpRequest;
 import io.springperf.web.http.WebServerHttpResponse;
@@ -57,7 +57,7 @@ class StreamEmitterUtilTest {
     @Test
     void initStreamSenderAndStartAsync_happyPath() throws Exception {
         when(request.getRequestContext()).thenReturn(requestContext);
-        when(requestContext.getAttribute(AsyncSupportUtils.WEB_ASYNC_REQUEST_ATTRIBUTE)).thenReturn(asyncWebRequest);
+        when(requestContext.getAttribute(any(RequestAttribute.class))).thenReturn(asyncWebRequest);
         when(streamSenderFactory.create(emitter, asyncWebRequest)).thenReturn(streamSender);
 
         StreamSender result = StreamEmitterUtil.initStreamSenderAndStartAsync(
@@ -77,7 +77,7 @@ class StreamEmitterUtilTest {
         };
         when(emitter.getWriteCallbackHandler()).thenReturn(handler);
         when(request.getRequestContext()).thenReturn(requestContext);
-        when(requestContext.getAttribute(AsyncSupportUtils.WEB_ASYNC_REQUEST_ATTRIBUTE)).thenReturn(asyncWebRequest);
+        when(requestContext.getAttribute(any(RequestAttribute.class))).thenReturn(asyncWebRequest);
 
         StreamEmitterUtil.bindWriteCallbackHandler(emitter, request, response);
 
@@ -87,7 +87,7 @@ class StreamEmitterUtilTest {
     @Test
     void initStreamSenderAndStartAsync_exception_callsInitializeWithError() throws Exception {
         when(request.getRequestContext()).thenReturn(requestContext);
-        when(requestContext.getAttribute(AsyncSupportUtils.WEB_ASYNC_REQUEST_ATTRIBUTE)).thenReturn(asyncWebRequest);
+        when(requestContext.getAttribute(any(RequestAttribute.class))).thenReturn(asyncWebRequest);
         RuntimeException ex = new RuntimeException("test error");
         doThrow(ex).when(asyncSupportRegistry).startDeferredResultProcessing(any(), any());
 

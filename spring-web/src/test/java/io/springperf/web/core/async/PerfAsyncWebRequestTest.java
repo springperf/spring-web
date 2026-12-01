@@ -1,9 +1,12 @@
 package io.springperf.web.core.async;
 
-import io.springperf.web.context.WebContext;
-import io.springperf.web.core.DispatcherHandler;
-import io.springperf.web.http.WebServerHttpRequest;
-import io.springperf.web.http.WebServerHttpResponse;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -12,20 +15,22 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.web.context.request.async.AsyncRequestTimeoutException;
 
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
-import java.util.function.Consumer;
-
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import io.springperf.web.context.WebContext;
+import io.springperf.web.core.DispatcherHandler;
+import io.springperf.web.http.WebServerHttpRequest;
+import io.springperf.web.http.WebServerHttpResponse;
 
 @ExtendWith(MockitoExtension.class)
 class PerfAsyncWebRequestTest {
 
-    @Mock WebServerHttpRequest request;
-    @Mock WebServerHttpResponse response;
-    @Mock WebContext webContext;
-    @Mock DispatcherHandler dispatcherHandler;
+    @Mock
+    WebServerHttpRequest request;
+    @Mock
+    WebServerHttpResponse response;
+    @Mock
+    WebContext webContext;
+    @Mock
+    DispatcherHandler dispatcherHandler;
 
     PerfAsyncWebRequest asyncWebRequest;
 
@@ -34,13 +39,15 @@ class PerfAsyncWebRequestTest {
         asyncWebRequest = new PerfAsyncWebRequest(request, response);
     }
 
-    @Test void startAsync_transitionsToStarted() {
+    @Test
+    void startAsync_transitionsToStarted() {
         asyncWebRequest.startAsync();
         assertTrue(asyncWebRequest.isAsyncStarted());
         verify(response).addWriteRespEventListener(asyncWebRequest);
     }
 
-    @Test void startAsync_whenAlreadyStarted_throwsISE() {
+    @Test
+    void startAsync_whenAlreadyStarted_throwsISE() {
         asyncWebRequest.startAsync();
         assertThrows(IllegalStateException.class, () -> asyncWebRequest.startAsync());
     }
@@ -108,61 +115,94 @@ class PerfAsyncWebRequestTest {
     /**
      * 计量配对：每个异步生命周期恰好 +1 / -1。第二半（重复终结不得二次递减）才是要点——递减没有幂等守卫的话 计数会变成负值，而负值与残留叠加仍可能读成 0，把真泄漏掩盖掉。
      */
-    @Test void asyncLifecycle_isCountedOncePerLifecycle_andReleasedOnce() {
+    @Test
+    void asyncLifecycle_isCountedOncePerLifecycle_andReleasedOnce() {
         io.springperf.web.core.metrics.CountingWebMetrics metrics = new io.springperf.web.core.metrics.CountingWebMetrics();
         when(request.getWebContext()).thenReturn(webContext);
         when(webContext.getWebComponent(io.springperf.web.core.metrics.WebMetrics.class)).thenReturn(metrics);
 
+        PerfAsyncWebRequest asyncRequest = new PerfAsyncWebRequest(request, response);
         assertEquals(0, metrics.activeAsyncLifecycles(), "未启动异步时不应计入");
 
-        asyncWebRequest.startAsync();
+        asyncRequest.startAsync();
         assertEquals(1, metrics.activeAsyncLifecycles(), "startAsync 应 +1");
 
-        asyncWebRequest.completeSuccessCallback();
+        asyncRequest.completeSuccessCallback();
         assertEquals(0, metrics.activeAsyncLifecycles(), "写终结应 -1");
 
-        asyncWebRequest.completeSuccessCallback();
+        asyncRequest.completeSuccessCallback();
         assertEquals(0, metrics.activeAsyncLifecycles(), "重复终结不得二次递减");
     }
 
-    @Test void startAsync_withTimeoutAndHandler_schedulesTimeout() {
+    @Test
+    void startAsync_withTimeoutAndHandler_schedulesTimeout() {
         asyncWebRequest.setTimeout(1000L);
-        asyncWebRequest.addTimeoutHandler(() -> {});
+        asyncWebRequest.addTimeoutHandler(() -> {
+        });
         asyncWebRequest.startAsync();
         asyncWebRequest.scheduleTimeoutIfNeeded();
         verify(response).setTimeout(any(Runnable.class), eq(1000L));
     }
 
-    @Test void startAsync_nonPositiveTimeout_doesNotScheduleTimeout() {
+    @Test
+    void startAsync_nonPositiveTimeout_doesNotScheduleTimeout() {
         asyncWebRequest.setTimeout(-1L);
-        asyncWebRequest.addTimeoutHandler(() -> {});
+        asyncWebRequest.addTimeoutHandler(() -> {
+        });
         asyncWebRequest.startAsync();
         asyncWebRequest.scheduleTimeoutIfNeeded();
         verify(response, never()).setTimeout(any(), anyLong());
     }
 
-    @Test void startAsync_noTimeoutHandler_doesNotScheduleTimeout() {
+    @Test
+    void startAsync_noTimeoutHandler_doesNotScheduleTimeout() {
         asyncWebRequest.setTimeout(1000L);
         asyncWebRequest.startAsync();
         asyncWebRequest.scheduleTimeoutIfNeeded();
         verify(response, never()).setTimeout(any(), anyLong());
     }
 
-    @Test void dispatch_transitionsToDispatched() {
+    @Test
+    void dispatch_transitionsToDispatched() {
         when(request.getWebContext()).thenReturn(webContext);
         when(webContext.getDispatcherHandler()).thenReturn(dispatcherHandler);
         asyncWebRequest.startAsync();
         asyncWebRequest.dispatch();
         assertFalse(asyncWebRequest.isAsyncStarted());
-        verify(dispatcherHandler).asyncDispatch(same(request), same(response), any());
+        verify(dispatcherHandler).asyncDispatch(same(request), same(response));
     }
 
-    @Test void dispatch_whenNotStarted_isNoOp() {
+    @Test
+    void dispatch_whenNotStarted_isNoOp() {
         asyncWebRequest.dispatch();
         verify(request, never()).getWebContext();
     }
 
-    @Test void dispatch_whenAlreadyCompleted_isNoOp() {
+    @Test
+    void completeServletDispatch_transitionsToCompleted_withoutFrameworkResultChain() {
+        asyncWebRequest.startAsync();
+
+        asyncWebRequest.completeServletDispatch();
+
+        assertFalse(asyncWebRequest.isAsyncStarted());
+        assertFalse(asyncWebRequest.isAsyncDispatched());
+        assertTrue(asyncWebRequest.isAsyncComplete());
+        verify(dispatcherHandler, never()).asyncDispatch(any(), any());
+    }
+
+    @Test
+    void completeServletDispatch_isIdempotent_andNoOpBeforeStart() {
+        asyncWebRequest.completeServletDispatch();
+        assertFalse(asyncWebRequest.isAsyncComplete());
+
+        asyncWebRequest.startAsync();
+        asyncWebRequest.completeServletDispatch();
+        asyncWebRequest.completeServletDispatch();
+        assertTrue(asyncWebRequest.isAsyncComplete());
+    }
+
+    @Test
+    void dispatch_whenAlreadyCompleted_isNoOp() {
         asyncWebRequest.startAsync();
         asyncWebRequest.completeSuccessCallback();
         // 生命周期开关（startAsync / 写终结）本来就会解析计量组件 → 也就会查一次 context；那不是本用例要断言的
@@ -172,7 +212,8 @@ class PerfAsyncWebRequestTest {
         verify(request, never()).getWebContext();
     }
 
-    @Test void completeSuccessCallback_transitionsToCompleted() {
+    @Test
+    void completeSuccessCallback_transitionsToCompleted() {
         Runnable completionHandler = mock(Runnable.class);
         asyncWebRequest.addCompletionHandler(completionHandler);
         asyncWebRequest.completeSuccessCallback();
@@ -180,12 +221,14 @@ class PerfAsyncWebRequestTest {
         verify(completionHandler).run();
     }
 
-    @Test void completeSuccessCallback_withoutHandler_doesNotThrow() {
+    @Test
+    void completeSuccessCallback_withoutHandler_doesNotThrow() {
         asyncWebRequest.completeSuccessCallback();
         assertTrue(asyncWebRequest.isAsyncComplete());
     }
 
-    @Test void completeErrorCallback_transitionsToCompleted() {
+    @Test
+    void completeErrorCallback_transitionsToCompleted() {
         Consumer<Throwable> errorHandler = mock(Consumer.class);
         asyncWebRequest.addErrorHandler(errorHandler);
         RuntimeException ex = new RuntimeException("test error");
@@ -194,40 +237,73 @@ class PerfAsyncWebRequestTest {
         verify(errorHandler).accept(ex);
     }
 
-    @Test void completeErrorCallback_withoutHandler_doesNotThrow() {
+    @Test
+    void completeErrorCallback_withoutHandler_doesNotThrow() {
         asyncWebRequest.completeErrorCallback(new RuntimeException("test"));
         assertTrue(asyncWebRequest.isAsyncComplete());
     }
 
-    @Test void setConcurrentResultAndDispatch_dispatches() {
+    @Test
+    void setConcurrentResultAndDispatch_dispatches() {
         when(request.getWebContext()).thenReturn(webContext);
         when(webContext.getDispatcherHandler()).thenReturn(dispatcherHandler);
         asyncWebRequest.startAsync();
         asyncWebRequest.setConcurrentResultAndDispatch("result");
-        verify(dispatcherHandler).asyncDispatch(same(request), same(response), eq("result"));
+        verify(dispatcherHandler).asyncDispatch(same(request), same(response));
         assertFalse(asyncWebRequest.isErrorHandlingInProgress());
     }
 
-    @Test void setConcurrentResultAndDispatch_withThrowable_setsErrorHandling() {
+    @Test
+    void getConcurrentResult_readsPublishedResult() {
+        when(request.getWebContext()).thenReturn(webContext);
+        when(webContext.getDispatcherHandler()).thenReturn(dispatcherHandler);
+        asyncWebRequest.startAsync();
+        Object result = new Object();
+        asyncWebRequest.setConcurrentResultAndDispatch(result);
+        // 异步链末端从持有者直接读取结果，而不是从 asyncDispatch 参数传入
+        assertSame(result, asyncWebRequest.getConcurrentResult());
+    }
+
+    @Test
+    void asyncFilterIndex_incrementsAndResets() {
+        assertEquals(0, asyncWebRequest.getAsyncFilterIndexAndIncrement());
+        assertEquals(1, asyncWebRequest.getAsyncFilterIndexAndIncrement());
+        assertEquals(2, asyncWebRequest.getAsyncFilterIndexAndIncrement());
+        asyncWebRequest.resetAsyncFilterIndex();
+        assertEquals(0, asyncWebRequest.getAsyncFilterIndexAndIncrement(), "每次异步派发前复位，保证同一请求的多轮 async cycle 都从头跑链");
+    }
+
+    @Test
+    void metricsStart_writtenThenRead() {
+        assertFalse(asyncWebRequest.hasMetricsStart());
+        asyncWebRequest.setMetricsStartNanos(1234L);
+        assertTrue(asyncWebRequest.hasMetricsStart());
+        assertEquals(1234L, asyncWebRequest.getMetricsStartNanos());
+    }
+
+    @Test
+    void setConcurrentResultAndDispatch_withThrowable_setsErrorHandling() {
         when(request.getWebContext()).thenReturn(webContext);
         when(webContext.getDispatcherHandler()).thenReturn(dispatcherHandler);
         asyncWebRequest.startAsync();
         RuntimeException ex = new RuntimeException("error");
         asyncWebRequest.setConcurrentResultAndDispatch(ex);
         assertTrue(asyncWebRequest.isErrorHandlingInProgress());
-        verify(dispatcherHandler).asyncDispatch(same(request), same(response), same(ex));
+        verify(dispatcherHandler).asyncDispatch(same(request), same(response));
     }
 
-    @Test void setConcurrentResultAndDispatch_whenAlreadySet_isNoOp() {
+    @Test
+    void setConcurrentResultAndDispatch_whenAlreadySet_isNoOp() {
         when(request.getWebContext()).thenReturn(webContext);
         when(webContext.getDispatcherHandler()).thenReturn(dispatcherHandler);
         asyncWebRequest.startAsync();
         asyncWebRequest.setConcurrentResultAndDispatch("first");
         asyncWebRequest.setConcurrentResultAndDispatch("second");
-        verify(dispatcherHandler, times(1)).asyncDispatch(same(request), same(response), eq("first"));
+        verify(dispatcherHandler, times(1)).asyncDispatch(same(request), same(response));
     }
 
-    @Test void setConcurrentResultAndDispatch_whenAsyncComplete_doesNotDispatch() {
+    @Test
+    void setConcurrentResultAndDispatch_whenAsyncComplete_doesNotDispatch() {
         asyncWebRequest.startAsync();
         asyncWebRequest.completeSuccessCallback();
         // 同上：计量解析发生在生命周期开关上，本用例断言的是「已完成时不再分发」，故只验证这一句调用。
@@ -239,8 +315,8 @@ class PerfAsyncWebRequestTest {
     /**
      * 超时占位后，被取消任务的结果必须被丢弃。
      * <p>
-     * 回归：{@code CallableInterceptorChain#triggerAfterTimeout} 第一件事是 {@code cancel(true)}，被中断的任务线程会立刻
-     * 带着 {@code InterruptedException} 抢写结果槽——修复前超时线程总是输，503 被降级成任务侧 500。
+     * 回归：{@code CallableInterceptorChain#triggerAfterTimeout} 第一件事是 {@code cancel(true)}，被中断的任务线程会立刻 带着
+     * {@code InterruptedException} 抢写结果槽——修复前超时线程总是输，503 被降级成任务侧 500。
      * </p>
      */
     @Test
@@ -252,11 +328,11 @@ class PerfAsyncWebRequestTest {
         assertTrue(asyncWebRequest.claimTimeoutResult(), "结果槽为空时应占位成功");
 
         asyncWebRequest.setConcurrentResultAndDispatch(new InterruptedException("sleep interrupted"));
-        verify(dispatcherHandler, never()).asyncDispatch(any(), any(), any());
+        verify(dispatcherHandler, never()).asyncDispatch(any(), any());
 
         AsyncRequestTimeoutException timeout = new AsyncRequestTimeoutException();
         asyncWebRequest.setTimeoutResultAndDispatch(timeout);
-        verify(dispatcherHandler).asyncDispatch(same(request), same(response), same(timeout));
+        verify(dispatcherHandler).asyncDispatch(same(request), same(response));
         assertTrue(asyncWebRequest.isErrorHandlingInProgress());
     }
 
@@ -268,7 +344,7 @@ class PerfAsyncWebRequestTest {
         asyncWebRequest.setConcurrentResultAndDispatch("done");
 
         assertFalse(asyncWebRequest.claimTimeoutResult(), "任务结果已先占位时超时不得夺权（先到先得不变）");
-        verify(dispatcherHandler, times(1)).asyncDispatch(any(), any(), any());
+        verify(dispatcherHandler, times(1)).asyncDispatch(any(), any());
     }
 
     @Test
@@ -280,7 +356,7 @@ class PerfAsyncWebRequestTest {
         asyncWebRequest.setTimeoutResultAndDispatch("first");
         asyncWebRequest.setTimeoutResultAndDispatch("second");
 
-        verify(dispatcherHandler, times(1)).asyncDispatch(same(request), same(response), eq("first"));
+        verify(dispatcherHandler, times(1)).asyncDispatch(same(request), same(response));
     }
 
     @Test
@@ -289,7 +365,8 @@ class PerfAsyncWebRequestTest {
         assertTrue(asyncWebRequest.isAsyncStarted());
     }
 
-    @Test void start_withTimeout_schedulesTimeout() {
+    @Test
+    void start_withTimeout_schedulesTimeout() {
         Runnable timeoutHandler = mock(Runnable.class);
         asyncWebRequest.addTimeoutHandler(timeoutHandler);
         asyncWebRequest.start(5000L);
@@ -298,7 +375,8 @@ class PerfAsyncWebRequestTest {
         verify(response).setTimeout(any(Runnable.class), eq(5000L));
     }
 
-    @Test void timeoutHandler_executesWhenTimeoutFires() {
+    @Test
+    void timeoutHandler_executesWhenTimeoutFires() {
         Runnable timeoutHandler = mock(Runnable.class);
         asyncWebRequest.addTimeoutHandler(timeoutHandler);
         asyncWebRequest.setTimeout(100L);
@@ -314,11 +392,12 @@ class PerfAsyncWebRequestTest {
         assertFalse(asyncWebRequest.isAsyncComplete());
     }
 
-    @Test void timeoutFires_thenSetConcurrentResultAndDispatch_dispatches() {
+    @Test
+    void timeoutFires_thenSetConcurrentResultAndDispatch_dispatches() {
         when(request.getWebContext()).thenReturn(webContext);
         when(webContext.getDispatcherHandler()).thenReturn(dispatcherHandler);
-        asyncWebRequest.addTimeoutHandler(() ->
-                asyncWebRequest.setConcurrentResultAndDispatch(new RuntimeException("timeout")));
+        asyncWebRequest.addTimeoutHandler(
+                () -> asyncWebRequest.setConcurrentResultAndDispatch(new RuntimeException("timeout")));
         asyncWebRequest.setTimeout(100L);
         asyncWebRequest.startAsync();
         asyncWebRequest.scheduleTimeoutIfNeeded();
@@ -326,11 +405,12 @@ class PerfAsyncWebRequestTest {
         verify(response).setTimeout(captor.capture(), eq(100L));
         captor.getValue().run();
         // 超时结果经正常 dispatch 路径到达 dispatcher（修复前被 COMPLETED 状态短路，永远到不了）
-        verify(dispatcherHandler).asyncDispatch(same(request), same(response), any(Throwable.class));
+        verify(dispatcherHandler).asyncDispatch(same(request), same(response));
         assertTrue(asyncWebRequest.isErrorHandlingInProgress());
     }
 
-    @Test void timeoutHandler_whenAlreadyCompleted_doesNotRunHandler() {
+    @Test
+    void timeoutHandler_whenAlreadyCompleted_doesNotRunHandler() {
         Runnable timeoutHandler = mock(Runnable.class);
         asyncWebRequest.addTimeoutHandler(timeoutHandler);
         asyncWebRequest.setTimeout(100L);
@@ -343,31 +423,42 @@ class PerfAsyncWebRequestTest {
         verify(timeoutHandler, never()).run();
     }
 
-    @Test void writeStreamSuccessCallback_runsHandlerWithNull() {
+    @Test
+    void writeStreamSuccessCallback_runsHandlerWithNull() {
         Consumer<Throwable> callback = mock(Consumer.class);
         asyncWebRequest.addWriteCallbackHandler(callback);
         asyncWebRequest.writeStreamSuccessCallback();
         verify(callback).accept(null);
     }
 
-    @Test void writeStreamErrorCallback_runsHandlerWithThrowable() {
+    @Test
+    void writeStreamErrorCallback_runsHandlerWithThrowable() {
         Consumer<Throwable> callback = mock(Consumer.class);
         asyncWebRequest.addWriteCallbackHandler(callback);
         asyncWebRequest.writeStreamErrorCallback(new RuntimeException("write error"));
         verify(callback).accept(any(RuntimeException.class));
     }
 
-    @Test void writeStreamErrorCallback_nullThrowable_usesDefault() {
+    @Test
+    void writeStreamErrorCallback_nullThrowable_usesDefault() {
         Consumer<Throwable> callback = mock(Consumer.class);
         asyncWebRequest.addWriteCallbackHandler(callback);
         asyncWebRequest.writeStreamErrorCallback(null);
         verify(callback).accept(any(PerfAsyncWebRequest.DefaultWriteErrorException.class));
     }
 
-    @Test void writeStreamErrorCallback_withoutHandler_doesNotThrow() { asyncWebRequest.writeStreamErrorCallback(new RuntimeException()); }
-    @Test void isAsyncStarted_newState_returnsFalse() { assertFalse(asyncWebRequest.isAsyncStarted()); }
+    @Test
+    void writeStreamErrorCallback_withoutHandler_doesNotThrow() {
+        asyncWebRequest.writeStreamErrorCallback(new RuntimeException());
+    }
 
-    @Test void isAsyncStarted_afterDispatch_returnsFalse() {
+    @Test
+    void isAsyncStarted_newState_returnsFalse() {
+        assertFalse(asyncWebRequest.isAsyncStarted());
+    }
+
+    @Test
+    void isAsyncStarted_afterDispatch_returnsFalse() {
         when(request.getWebContext()).thenReturn(webContext);
         when(webContext.getDispatcherHandler()).thenReturn(dispatcherHandler);
         asyncWebRequest.startAsync();
@@ -375,13 +466,36 @@ class PerfAsyncWebRequestTest {
         assertFalse(asyncWebRequest.isAsyncStarted());
     }
 
-    @Test void isAsyncComplete_afterComplete_returnsTrue() { asyncWebRequest.completeSuccessCallback(); assertTrue(asyncWebRequest.isAsyncComplete()); }
-    @Test void isStarted_newState_returnsFalse() { assertFalse(asyncWebRequest.isStarted()); }
-    @Test void isStarted_afterComplete_returnsTrue() { asyncWebRequest.completeSuccessCallback(); assertTrue(asyncWebRequest.isStarted()); }
-    @Test void isCompleted_newState_returnsFalse() { assertFalse(asyncWebRequest.isCompleted()); }
-    @Test void isCompleted_afterComplete_returnsTrue() { asyncWebRequest.completeSuccessCallback(); assertTrue(asyncWebRequest.isCompleted()); }
+    @Test
+    void isAsyncComplete_afterComplete_returnsTrue() {
+        asyncWebRequest.completeSuccessCallback();
+        assertTrue(asyncWebRequest.isAsyncComplete());
+    }
 
-    @Test void complete_callsCompleteSuccessCallback() {
+    @Test
+    void isStarted_newState_returnsFalse() {
+        assertFalse(asyncWebRequest.isStarted());
+    }
+
+    @Test
+    void isStarted_afterComplete_returnsTrue() {
+        asyncWebRequest.completeSuccessCallback();
+        assertTrue(asyncWebRequest.isStarted());
+    }
+
+    @Test
+    void isCompleted_newState_returnsFalse() {
+        assertFalse(asyncWebRequest.isCompleted());
+    }
+
+    @Test
+    void isCompleted_afterComplete_returnsTrue() {
+        asyncWebRequest.completeSuccessCallback();
+        assertTrue(asyncWebRequest.isCompleted());
+    }
+
+    @Test
+    void complete_callsCompleteSuccessCallback() {
         Runnable completionHandler = mock(Runnable.class);
         asyncWebRequest.addCompletionHandler(completionHandler);
         asyncWebRequest.complete();
@@ -389,18 +503,21 @@ class PerfAsyncWebRequestTest {
         verify(completionHandler).run();
     }
 
-    @Test void defaultWriteErrorException_doesNotFillInStackTrace() {
+    @Test
+    void defaultWriteErrorException_doesNotFillInStackTrace() {
         PerfAsyncWebRequest.DefaultWriteErrorException ex = new PerfAsyncWebRequest.DefaultWriteErrorException();
         assertSame(ex, ex.fillInStackTrace());
     }
 
     /**
      * 并发断连信号下，取消钩子至多执行一次，入站请求引用也只归还一次。
-     *
-     * <p>原先 {@code 读 → 判非空 → 置 null} 三步非原子（且字段非 volatile）：EventLoop 上重复到达的断连
-     * 信号会让两个线程同时读到同一个 handler 并各跑一次 —— 上游被重复取消，引用计数则可能重复释放。</p>
+     * <p>
+     * 原先 {@code 读 → 判非空 → 置 null} 三步非原子（且字段非 volatile）：EventLoop 上重复到达的断连信号会让两个线程 同时读到同一个 handler 并各跑一次 ——
+     * 上游被重复取消，引用计数则可能重复释放。
+     * </p>
      */
-    @Test void releaseOnConnectionClose_concurrentSignals_runHandlerAndReleaseOnce() throws Exception {
+    @Test
+    void releaseOnConnectionClose_concurrentSignals_runHandlerAndReleaseOnce() throws Exception {
         Runnable closeHandler = mock(Runnable.class);
         asyncWebRequest.addConnectionCloseHandler(closeHandler);
         asyncWebRequest.startAsync();
@@ -431,7 +548,8 @@ class PerfAsyncWebRequestTest {
     }
 
     /** 从未注册过断连钩子时的清理：不得抛异常，引用仍应归还。 */
-    @Test void releaseOnConnectionClose_withoutHandler_stillReleases() {
+    @Test
+    void releaseOnConnectionClose_withoutHandler_stillReleases() {
         asyncWebRequest.startAsync();
         asyncWebRequest.releaseOnConnectionClose();
         verify(request).release();

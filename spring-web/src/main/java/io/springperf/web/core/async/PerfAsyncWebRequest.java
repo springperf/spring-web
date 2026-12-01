@@ -82,6 +82,17 @@ public class PerfAsyncWebRequest extends PerfNativeWebRequest implements AsyncWe
      * 改动此处时不要削弱那次 CAS：它同时承担互斥与可见性。</p>
      */
     private Object concurrentResult = RESULT_NONE;
+    /**
+     * 异步结果链的 filter 游标。只存在于异步请求上（同步请求根本不创建本对象），与 REQUEST 主链的 {@code filterIndex} 彻底隔离。 非 volatile：读写都在异步派发线程上，跨线程交接由
+     * {@link #dispatch()} 的 state CAS 建立 happens-before。
+     */
+    private int asyncFilterIndex;
+    /**
+     * 异步请求起始时间戳，供端到端耗时统计。**只在异步分支写入**（见 DispatcherHandler#doHandle），同步请求不占这个字段。 用 primitive + 独立标志而非
+     * {@code Long}：避免每次异步记录多一次装箱，且「未记录」有明确布尔语义。
+     */
+    private long metricsStartNanos;
+    private boolean metricsStartRecorded;
 
     // 以下回调字段统一 volatile：写入方是业务线程（注册钩子 / 启动异步），读取方是 EventLoop
     // （写回调、超时任务、断连回调）。二者之间没有同步点，普通字段会让 EventLoop 侧读到 null
@@ -227,6 +238,40 @@ public class PerfAsyncWebRequest extends PerfNativeWebRequest implements AsyncWe
         this.dispatch();
     }
 
+    /**
+     * 读取本请求的并发结果，供异步结果链的固定末端使用。
+     * <p>
+     * <b>只允许在 {@link #dispatch()} 的 {@code state} CAS 成功之后调用</b>：那次 CAS 是结果槽的发布边（见 {@link #concurrentResult}
+     * 字段注释），更早读可能看不到业务线程/超时线程写入的结果。异步结果链正是由 {@code dispatch()} 进入的，故该前提恒成立。
+     * </p>
+     */
+    public Object getConcurrentResult() {
+        return this.concurrentResult;
+    }
+
+    /** 异步结果链的索引推进（每次派发前须先 {@link #resetAsyncFilterIndex()}）。 */
+    public int getAsyncFilterIndexAndIncrement() {
+        return this.asyncFilterIndex++;
+    }
+
+    /** 复位异步结果链游标；与 REQUEST 主链游标互不干扰。 */
+    public void resetAsyncFilterIndex() {
+        this.asyncFilterIndex = 0;
+    }
+
+    public void setMetricsStartNanos(long start) {
+        this.metricsStartNanos = start;
+        this.metricsStartRecorded = true;
+    }
+
+    public boolean hasMetricsStart() {
+        return this.metricsStartRecorded;
+    }
+
+    public long getMetricsStartNanos() {
+        return this.metricsStartNanos;
+    }
+
     @Override
     public void startAsync() {
         if (!state.compareAndSet(State.NEW, State.ASYNC_STARTED)) {
@@ -350,7 +395,26 @@ public class PerfAsyncWebRequest extends PerfNativeWebRequest implements AsyncWe
             return;
         }
         DispatcherHandler dispatcherHandler = request.getWebContext().getDispatcherHandler();
-        dispatcherHandler.asyncDispatch(request, response, concurrentResult);
+        // 结果就在本对象上（且已通过 WEB_ASYNC_REQUEST_ATTRIBUTE 绑定到 request），异步链末端自行读取，无需再传参
+        dispatcherHandler.asyncDispatch(request, response);
+    }
+
+    /**
+     * Servlet 原生 {@code AsyncContext.dispatch(path)} 的生命周期收尾。
+     * <p>
+     * 与 {@link #dispatch()} 的区别：那条路径要把 {@code concurrentResult} 交给框架异步结果链写回，本方法只结束框架侧的异步状态并归还持有者， 目标响应由
+     * {@code SupportDispatcherHandler.forward} 走普通同步 handler 写出。 若漏掉这次状态推进，目标 handler 收尾时 {@link #isAsyncStarted()} /
+     * {@link #isAsyncDispatched()} 仍为 true，{@code DispatcherHandler#flushResponse} 会跳过 {@code endStream()}，客户端挂到读超时。
+     * </p>
+     * <p>
+     * 幂等：非 {@code ASYNC_STARTED}（重复 dispatch、或已由结果链收尾）时直接返回；引用归还有 {@code requestRefHeld} 守卫。
+     * </p>
+     */
+    public void completeServletDispatch() {
+        if (!state.compareAndSet(State.ASYNC_STARTED, State.COMPLETED)) {
+            return;
+        }
+        releaseRequestOnce();
     }
 
     @Override

@@ -1,15 +1,17 @@
 package io.springperf.web.core.async;
 
-import io.springperf.web.http.RequestContext;
-import io.springperf.web.http.WebServerHttpRequest;
-import io.springperf.web.http.WebServerHttpResponse;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import io.springperf.web.http.RequestAttribute;
+import io.springperf.web.http.RequestContext;
+import io.springperf.web.http.WebServerHttpRequest;
+import io.springperf.web.http.WebServerHttpResponse;
 
 @ExtendWith(MockitoExtension.class)
 class AsyncSupportUtilsTest {
@@ -26,7 +28,6 @@ class AsyncSupportUtilsTest {
     @Test
     void isAsyncRequest_noAttribute_returnsFalse() {
         when(request.getRequestContext()).thenReturn(requestContext);
-        when(requestContext.getAttribute(AsyncSupportUtils.WEB_ASYNC_REQUEST_ATTRIBUTE)).thenReturn(null);
 
         assertFalse(AsyncSupportUtils.isAsyncRequest(request));
     }
@@ -36,7 +37,7 @@ class AsyncSupportUtilsTest {
         PerfAsyncWebRequest asyncWebRequest = mock(PerfAsyncWebRequest.class);
         when(asyncWebRequest.isAsyncStarted()).thenReturn(false);
         when(request.getRequestContext()).thenReturn(requestContext);
-        when(requestContext.getAttribute(AsyncSupportUtils.WEB_ASYNC_REQUEST_ATTRIBUTE)).thenReturn(asyncWebRequest);
+        when(requestContext.getAttribute(any(RequestAttribute.class))).thenReturn(asyncWebRequest);
 
         assertFalse(AsyncSupportUtils.isAsyncRequest(request));
     }
@@ -46,28 +47,44 @@ class AsyncSupportUtilsTest {
         PerfAsyncWebRequest asyncWebRequest = mock(PerfAsyncWebRequest.class);
         when(asyncWebRequest.isAsyncStarted()).thenReturn(true);
         when(request.getRequestContext()).thenReturn(requestContext);
-        when(requestContext.getAttribute(AsyncSupportUtils.WEB_ASYNC_REQUEST_ATTRIBUTE)).thenReturn(asyncWebRequest);
+        when(requestContext.getAttribute(any(RequestAttribute.class))).thenReturn(asyncWebRequest);
 
         assertTrue(AsyncSupportUtils.isAsyncRequest(request));
+    }
+
+    @Test
+    void getAsyncWebRequestOrNull_existing_returnsSame() {
+        PerfAsyncWebRequest asyncWebRequest = mock(PerfAsyncWebRequest.class);
+        when(request.getRequestContext()).thenReturn(requestContext);
+        when(requestContext.getAttribute(any(RequestAttribute.class))).thenReturn(asyncWebRequest);
+
+        assertSame(asyncWebRequest, AsyncSupportUtils.getAsyncWebRequestOrNull(request));
+    }
+
+    @Test
+    void getAsyncWebRequestOrNull_noAttribute_returnsNullAndDoesNotCreate() {
+        when(request.getRequestContext()).thenReturn(requestContext);
+
+        assertNull(AsyncSupportUtils.getAsyncWebRequestOrNull(request));
+        verify(requestContext, never()).setAttribute(any(RequestAttribute.class), any());
     }
 
     @Test
     void getAsyncWebRequest_existing_returnsSame() {
         PerfAsyncWebRequest asyncWebRequest = mock(PerfAsyncWebRequest.class);
         when(request.getRequestContext()).thenReturn(requestContext);
-        when(requestContext.getAttribute(AsyncSupportUtils.WEB_ASYNC_REQUEST_ATTRIBUTE)).thenReturn(asyncWebRequest);
+        when(requestContext.getAttribute(any(RequestAttribute.class))).thenReturn(asyncWebRequest);
 
         assertSame(asyncWebRequest, AsyncSupportUtils.getAsyncWebRequest(request, response));
-        verify(requestContext, never()).setAttribute(anyString(), any());
+        verify(requestContext, never()).setAttribute(any(RequestAttribute.class), any());
     }
 
     @Test
     void getAsyncWebRequest_notExists_createsNew() {
         when(request.getRequestContext()).thenReturn(requestContext);
-        when(requestContext.getAttribute(AsyncSupportUtils.WEB_ASYNC_REQUEST_ATTRIBUTE)).thenReturn(null);
 
         PerfAsyncWebRequest result = AsyncSupportUtils.getAsyncWebRequest(request, response);
         assertNotNull(result);
-        verify(requestContext).setAttribute(eq(AsyncSupportUtils.WEB_ASYNC_REQUEST_ATTRIBUTE), same(result));
+        verify(requestContext).setAttribute(any(RequestAttribute.class), same(result));
     }
 }

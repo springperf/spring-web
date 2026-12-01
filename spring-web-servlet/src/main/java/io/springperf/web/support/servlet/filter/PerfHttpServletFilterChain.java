@@ -25,6 +25,14 @@ public class PerfHttpServletFilterChain implements FilterChain {
         this.filterChain = filterChain;
     }
 
+    /**
+     * 本适配链是否代理给定的框架链。 filter 链属于「本次派发」：外层 REQUEST 链与嵌套派发（FORWARD/INCLUDE/ASYNC）的 {@code LocalFilterChain} 是不同对象，复用前者会让
+     * filter 调用 {@code chain.doFilter} 时把外层链继续往下推。
+     */
+    boolean isFor(io.springperf.web.core.filter.FilterChain candidate) {
+        return this.filterChain == candidate;
+    }
+
     @Override
     @SneakyThrows
     public void doFilter(ServletRequest servletRequest, ServletResponse servletResponse) {
