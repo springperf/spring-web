@@ -21,6 +21,7 @@ import io.springperf.web.support.mvc.arg.SpringHandlerMethodArgumentResolverProv
 import io.springperf.web.support.mvc.exception.SpringHandlerExceptionResolverAdapter;
 import io.springperf.web.support.mvc.interceptor.HandlerInterceptorWrapper;
 import io.springperf.web.support.mvc.retval.SpringHandlerMethodReturnValueHandlerAdapter;
+import io.springperf.web.support.mvc.view.SpringViewResolverAdapter;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.AnnotationAwareOrderUtils;
@@ -58,6 +59,8 @@ import java.util.Map;
  * <li>{@code WebMvcConfigurer#addReturnValueHandlers(List)}</li>
  * <li>{@code WebMvcConfigurer#extendHandlerExceptionResolvers(List)}</li>
  * <li>{@code WebMvcConfigurer#configureValidator(ValidatorRegistration)}</li>
+ * <li>{@code WebMvcConfigurer#configureViewResolvers(ViewResolverRegistry)}</li>
+ * <li>{@code WebMvcConfigurer#configureContentNegotiation(ContentNegotiationConfigurer)}</li>
  * </ul>
  * <p>
  * This component runs during {@link #initComponentPhase1()} to ensure configuration is applied before the framework's
@@ -76,12 +79,10 @@ public class WebMvcConfigurerBridge extends BaseWebComponent {
      * 框架<b>未桥接</b>的 {@link WebMvcConfigurer} 回调（方法名 → 中文说明）。 用户若覆写这些回调，配置不会生效——启动期检测到覆写即 WARN，避免「配了却静默无效」。
      */
     static final Map<String, String> UNSUPPORTED_CALLBACKS = Map.of("configurePathMatch",
-            "路径匹配配置（PathMatchConfigurer：尾斜杠匹配、URL 解码等）", "configureContentNegotiation", "内容协商配置（URL 参数/后缀驱动；框架有意不做）",
-            "configureDefaultServletHandling", "默认 Servlet 处理配置", "configureHandlerExceptionResolvers",
-            "替换全部异常解析器（请改用 extendHandlerExceptionResolvers）", "configureMessageCodesResolver",
-            "替换消息码解析器（请改用 spring.mvc.message-codes-resolver-format 配置）", "configureMessageConverters",
-            "替换全部消息转换器（请改用 extendMessageConverters）", "configureViewResolvers",
-            "视图解析器注册（请使用 spring-web-view 的 spring.{engine}.* 配置）");
+            "路径匹配配置（PathMatchConfigurer：尾斜杠匹配、URL 解码等）", "configureDefaultServletHandling", "默认 Servlet 处理配置",
+            "configureHandlerExceptionResolvers", "替换全部异常解析器（请改用 extendHandlerExceptionResolvers）",
+            "configureMessageCodesResolver", "替换消息码解析器（请改用 spring.mvc.message-codes-resolver-format 配置）",
+            "configureMessageConverters", "替换全部消息转换器（请改用 extendMessageConverters）");
 
     @Override
     public int getOrder() {
@@ -143,6 +144,73 @@ public class WebMvcConfigurerBridge extends BaseWebComponent {
 
         // Bridge view controllers
         bridgeViewControllers(configurers);
+
+        // Bridge view resolvers
+        bridgeViewResolvers(configurers);
+
+        // Bridge content negotiation (Accept-driven view selection)
+        bridgeContentNegotiation(configurers);
+    }
+
+    /**
+     * 桥接 {@code configureContentNegotiation}：把扩展名/媒体类型映射注册到视图解析器的 Accept 协商链。
+     * <p>
+     * URL 参数驱动不是本框架语义，用户显式开启时 WARN；{@code ignoreAcceptHeader(true)} 直接跳过注册。
+     * </p>
+     */
+    protected void bridgeContentNegotiation(Map<String, WebMvcConfigurer> configurers) {
+        org.springframework.web.servlet.config.annotation.ContentNegotiationConfigurer shim = new org.springframework.web.servlet.config.annotation.ContentNegotiationConfigurer();
+        for (WebMvcConfigurer configurer : configurers.values()) {
+            configurer.configureContentNegotiation(shim);
+        }
+        if (shim.isFavorParameter()) {
+            log.warn("ContentNegotiationConfigurer.favorParameter(true) is not supported; only Accept-header view "
+                    + "selection is bridged");
+        }
+        if (shim.isIgnoreAcceptHeader() || shim.getMediaTypes().isEmpty()) {
+            return;
+        }
+
+        io.springperf.web.view.ViewResolverRegistry frameworkRegistry = webContext
+                .getWebComponent(io.springperf.web.view.ViewResolverRegistry.class);
+        if (frameworkRegistry == null) {
+            log.warn("ViewResolverRegistry not available, skipping content negotiation bridging");
+            return;
+        }
+        for (Map.Entry<String, org.springframework.http.MediaType> entry : shim.getMediaTypes().entrySet()) {
+            frameworkRegistry.registerMediaTypeSuffix(entry.getValue(), entry.getKey());
+            log.debug("Bridged content negotiation: {} -> view suffix .{}", entry.getValue(), entry.getKey());
+        }
+    }
+
+    /**
+     * 桥接 {@code configureViewResolvers}：把 Spring MVC ViewResolver 适配成框架原生 ViewResolver。
+     * <p>
+     * 桥接器 phase1 先于 ViewResolverRegistry 的 phase1 执行，注册进去的适配器会进入其解析链。 引擎快捷方法未镜像，用户自定义解析器通过
+     * {@code registry.viewResolver(...)} 注册。
+     * </p>
+     */
+    protected void bridgeViewResolvers(Map<String, WebMvcConfigurer> configurers) {
+        org.springframework.web.servlet.config.annotation.ViewResolverRegistry shimRegistry = new org.springframework.web.servlet.config.annotation.ViewResolverRegistry();
+        for (WebMvcConfigurer configurer : configurers.values()) {
+            configurer.configureViewResolvers(shimRegistry);
+        }
+        if (shimRegistry.getViewResolvers().isEmpty()) {
+            return;
+        }
+
+        io.springperf.web.view.ViewResolverRegistry frameworkRegistry = webContext
+                .getWebComponent(io.springperf.web.view.ViewResolverRegistry.class);
+        if (frameworkRegistry == null) {
+            log.warn("ViewResolverRegistry not available, skipping view resolver bridging");
+            return;
+        }
+        for (org.springframework.web.servlet.ViewResolver resolver : shimRegistry.getViewResolvers()) {
+            SpringViewResolverAdapter adapter = new SpringViewResolverAdapter(resolver, shimRegistry.getOrder());
+            frameworkRegistry.registerWebComponent(adapter);
+            log.debug("Bridged Spring ViewResolver: {} with order {}", resolver.getClass().getName(),
+                    adapter.getOrder());
+        }
     }
 
     /**

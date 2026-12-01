@@ -7,6 +7,7 @@ import io.springperf.web.core.mapping.match.Matcher;
 import io.springperf.web.core.model.ModelContext;
 import io.springperf.web.http.WebServerHttpRequest;
 import io.springperf.web.http.WebServerHttpResponse;
+import io.springperf.web.view.ForwardView;
 import io.springperf.web.view.RedirectView;
 import io.springperf.web.view.View;
 import io.springperf.web.view.ViewResolverRegistry;
@@ -26,6 +27,7 @@ import java.util.List;
  * <ul>
  * <li><b>viewName</b>：经 {@link ViewResolverRegistry} 解析并渲染（缺 resolver 时 500，与 视图方法返回不可解析视图名一致）</li>
  * <li><b>redirect</b>：{@link RedirectView}（302 + Location，自动拼 context-path 与 model query）</li>
+ * <li><b>forward</b>：{@link ForwardView}（交给 Servlet 桥接层重新派发到目标路径）</li>
  * <li><b>status</b>：仅设置状态码</li>
  * </ul>
  * viewName 与 status 可组合（先设状态再渲染，如 200 + 指定视图）。
@@ -76,7 +78,11 @@ public class ViewControllerInvoker implements CustomInvoker {
 
     private View resolveView(String name, WebServerHttpRequest req, WebServerHttpResponse resp) {
         if (name.startsWith("redirect:")) {
-            return new RedirectView(name.substring("redirect:".length()));
+            // 把 setStatusCode 指定的 301/307 传进 RedirectView，否则 render() 会把它覆盖回默认 302
+            return new RedirectView(name.substring("redirect:".length()), statusCode);
+        }
+        if (name.startsWith("forward:")) {
+            return new ForwardView(name.substring("forward:".length()));
         }
         ViewResolverRegistry registry = this.viewResolverRegistry;
         if (registry == null) {

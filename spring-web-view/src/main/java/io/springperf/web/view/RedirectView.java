@@ -2,22 +2,26 @@ package io.springperf.web.view;
 
 import io.springperf.web.context.ApplicationProperties;
 import io.springperf.web.context.WebContext;
+import io.springperf.web.core.mapping.route.PathPatternRouter;
 import io.springperf.web.http.WebServerHttpRequest;
 import io.springperf.web.http.WebServerHttpResponse;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.web.util.UriUtils;
 
-import java.io.UnsupportedEncodingException;
 import java.net.URI;
-import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class RedirectView implements View {
 
@@ -31,6 +35,9 @@ public class RedirectView implements View {
 
     /** 正常只有一个取值；上限仅防御「按租户/环境拼接出大量不同配置串」导致的无界增长，超出后不缓存但仍正确解析。 */
     private static final int MAX_CACHED_ALLOWED_HOSTS = 8;
+
+    /** {@code redirect:/orders/{id}} 的 URI 模板变量；只匹配单层花括号，不吞掉嵌套表达式。 */
+    private static final Pattern URI_TEMPLATE_VARIABLE = Pattern.compile("\\{([^{}]+)\\}");
 
     private final String redirectUrl;
     private final HttpStatusCode status;
@@ -48,11 +55,59 @@ public class RedirectView implements View {
     @Override
     public void render(Map<String, ?> model, WebServerHttpRequest req, WebServerHttpResponse resp) throws Exception {
         resp.setStatusCode(status);
-        String location = buildLocation(redirectUrl, req);
-        String query = buildQueryString(model);
+        Map<String, ?> queryModel = model;
+        String target = redirectUrl;
+        if (redirectUrl.indexOf('{') >= 0) {
+            Set<String> expandedNames = new LinkedHashSet<>();
+            Matcher matcher = URI_TEMPLATE_VARIABLE.matcher(redirectUrl);
+            StringBuffer expanded = new StringBuffer(redirectUrl.length() + 16);
+            // 模板变量可能落在 path / query / fragment，三者编码规则不同：
+            // query 位置若按 path segment 编码，& 与 = 不会被转义，值里的内容会变成新参数。
+            int queryStart = redirectUrl.indexOf('?');
+            int fragmentStart = redirectUrl.indexOf('#');
+            while (matcher.find()) {
+                String name = matcher.group(1);
+                Object value = model != null ? model.get(name) : null;
+                // render 契约保证 req 非空；只防御没有 RequestContext 的请求（测试/自建实现）
+                if (value == null && req.getRequestContext() != null) {
+                    Map<String, String> uriVariables = PathPatternRouter.getUriVariableMap(req);
+                    value = uriVariables != null ? uriVariables.get(name) : null;
+                }
+                if (value == null) {
+                    // 没有可用取值时保留原文，避免把 {id} 变成空段或误伤字面花括号
+                    matcher.appendReplacement(expanded, Matcher.quoteReplacement(matcher.group()));
+                    continue;
+                }
+                String raw = value.toString();
+                String encoded;
+                if (fragmentStart >= 0 && matcher.start() > fragmentStart) {
+                    encoded = UriUtils.encodeFragment(raw, StandardCharsets.UTF_8);
+                } else if (queryStart >= 0 && matcher.start() > queryStart) {
+                    encoded = encodeQueryParam(raw);
+                } else {
+                    encoded = UriUtils.encodePathSegment(raw, StandardCharsets.UTF_8);
+                }
+                matcher.appendReplacement(expanded, Matcher.quoteReplacement(encoded));
+                expandedNames.add(name);
+            }
+            matcher.appendTail(expanded);
+            target = expanded.toString();
+            if (!expandedNames.isEmpty() && model != null) {
+                // 已被路径/query 模板消费的变量不再重复拼到 query（Spring MVC 的 redirect 语义）
+                Map<String, Object> copy = new LinkedHashMap<>(model);
+                copy.keySet().removeAll(expandedNames);
+                queryModel = copy;
+            }
+        }
+        String location = buildLocation(target, req);
+        String query = buildQueryString(queryModel);
         if (!query.isEmpty()) {
-            // 目标已含 query（redirect:/login?x=1）时用 & 续接，避免双 ? 丢失后续参数
-            location += (location.indexOf('?') >= 0 ? "&" : "?") + query;
+            // query 必须落在 fragment 之前：/#section?a=1 里的 ?a=1 属于 fragment，浏览器不会发给服务器。
+            // 判断「是否已有 query」也只数 fragment 之前的部分，避免 fragment 里的 ? 误判成已有 query。
+            int fragmentIdx = location.indexOf('#');
+            String beforeFragment = fragmentIdx >= 0 ? location.substring(0, fragmentIdx) : location;
+            String fragment = fragmentIdx >= 0 ? location.substring(fragmentIdx) : "";
+            location = beforeFragment + (beforeFragment.indexOf('?') >= 0 ? "&" : "?") + query + fragment;
         }
         resp.getHeaders().set(HttpHeaders.LOCATION, location);
     }
@@ -152,31 +207,24 @@ public class RedirectView implements View {
         StringBuilder sb = new StringBuilder();
         for (Map.Entry<String, ?> entry : model.entrySet()) {
             Object value = entry.getValue();
-            if (value == null) {
-                continue;
-            }
-            if (!isSimpleType(value.getClass())) {
+            if (value == null || entry.getKey() == null) {
                 continue;
             }
             if (sb.length() > 0) {
                 sb.append("&");
             }
-            sb.append(encode(entry.getKey())).append("=").append(encode(value.toString()));
+            sb.append(encodeQueryParam(entry.getKey())).append("=").append(encodeQueryParam(value.toString()));
         }
         return sb.toString();
     }
 
-    private static boolean isSimpleType(Class<?> type) {
-        return type == String.class || type == Integer.class || type == Long.class || type == Double.class
-                || type == Float.class || type == Boolean.class || type == Short.class || type == Byte.class
-                || type == Character.class || type.isPrimitive();
-    }
-
-    private static String encode(String value) {
-        try {
-            return URLEncoder.encode(value, "UTF-8");
-        } catch (UnsupportedEncodingException e) {
-            return value;
-        }
+    /**
+     * query 参数按 {@code QUERY_PARAM} 规则编码：{@code &} / {@code =} 必须转义（否则会把值拆成新参数）， 空格编码为 {@code %20} 而非 {@code +}。
+     * <p>
+     * 不用 {@code java.net.URLEncoder}：它是 {@code application/x-www-form-urlencoded} 的编码器，语义与本处不同。
+     * </p>
+     */
+    private static String encodeQueryParam(String value) {
+        return UriUtils.encodeQueryParam(value, StandardCharsets.UTF_8);
     }
 }
