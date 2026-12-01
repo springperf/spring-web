@@ -99,6 +99,11 @@ public class PerfHttpServletRequest extends AbstractFastFailHttpServletRequest {
         return request;
     }
 
+    /** 供同应用的桥接层（如 RequestContextUtils shim）取回框架原生请求。 */
+    public WebServerHttpRequest getWebRequest() {
+        return request;
+    }
+
     /**
      * 供子类访问底层响应委托对象。
      */

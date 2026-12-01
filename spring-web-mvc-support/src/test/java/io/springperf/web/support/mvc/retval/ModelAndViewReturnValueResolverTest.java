@@ -6,6 +6,7 @@ import io.springperf.web.http.RequestAttribute;
 import io.springperf.web.http.RequestContext;
 import io.springperf.web.http.WebServerHttpRequest;
 import io.springperf.web.http.WebServerHttpResponse;
+import io.springperf.web.core.view.ForwardDispatcher;
 import io.springperf.web.view.View;
 import io.springperf.web.view.ViewResolverRegistry;
 import org.junit.jupiter.api.BeforeEach;
@@ -185,6 +186,30 @@ class ModelAndViewReturnValueResolverTest {
         verify(resp).setStatusCode(HttpStatus.FOUND);
         verify(resp).setHandled();
         assertEquals("/app/home", headers.getFirst(HttpHeaders.LOCATION), "Location 应精确拼接 context-path");
+    }
+
+    @Test
+    void resolveReturnValue_forward_delegatesWithModel() throws Exception {
+        HttpHeaders headers = new HttpHeaders();
+        when(resp.getHeaders()).thenReturn(headers);
+        when(req.getRequestContext()).thenReturn(requestContext);
+        Map<RequestAttribute<?>, Object> attrs = new HashMap<>();
+        when(requestContext.getAttribute(any(RequestAttribute.class))).thenAnswer(inv -> attrs.get(inv.getArgument(0)));
+        doAnswer(inv -> {
+            attrs.put(inv.getArgument(0), inv.getArgument(1));
+            return null;
+        }).when(requestContext).setAttribute(any(RequestAttribute.class), any());
+        when(req.getWebContext()).thenReturn(webContext);
+        ForwardDispatcher dispatcher = mock(ForwardDispatcher.class);
+        when(webContext.getWebComponent(ForwardDispatcher.class)).thenReturn(dispatcher);
+
+        ModelAndView mav = new ModelAndView("forward:/view/target");
+        mav.addObject("name", "Perf");
+        resolver.resolveReturnValue(mav, mavParam(), req, resp);
+
+        verify(dispatcher).forward(eq("/view/target"), argThat(m -> "Perf".equals(m.get("name"))), eq(req), eq(resp));
+        verify(resp).setHandled();
+        assertNull(headers.getFirst(HttpHeaders.CONTENT_TYPE), "forward 自身无响应体");
     }
 
     @Test

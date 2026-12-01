@@ -7,6 +7,7 @@ import io.springperf.web.core.model.ModelContext;
 import io.springperf.web.core.retval.ReturnValueResolver;
 import io.springperf.web.http.WebServerHttpRequest;
 import io.springperf.web.http.WebServerHttpResponse;
+import io.springperf.web.view.ForwardView;
 import io.springperf.web.view.RedirectView;
 import io.springperf.web.view.View;
 import io.springperf.web.view.ViewResolverRegistry;
@@ -81,6 +82,9 @@ public class ModelAndViewReturnValueResolver extends BaseWebComponent implements
         if (viewName.startsWith("redirect:")) {
             HttpStatus redirectStatus = status != null && status.is3xxRedirection() ? status : HttpStatus.FOUND;
             return new RedirectView(viewName.substring(9), redirectStatus);
+        }
+        if (viewName.startsWith("forward:")) {
+            return new ForwardView(viewName.substring(8));
         }
         return viewResolverRegistry.resolve(viewName, req);
     }
