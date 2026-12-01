@@ -18,12 +18,18 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class PerfAsyncContextTest {
 
-    @Mock PerfAsyncWebRequest asyncWebRequest;
-    @Mock WebServerHttpRequest webRequest;
-    @Mock WebServerHttpResponse webResponse;
-    @Mock javax.servlet.ServletRequest servletRequest;
-    @Mock javax.servlet.ServletResponse servletResponse;
-    @Mock RequestContext requestContext;
+    @Mock
+    PerfAsyncWebRequest asyncWebRequest;
+    @Mock
+    WebServerHttpRequest webRequest;
+    @Mock
+    WebServerHttpResponse webResponse;
+    @Mock
+    javax.servlet.ServletRequest servletRequest;
+    @Mock
+    javax.servlet.ServletResponse servletResponse;
+    @Mock
+    RequestContext requestContext;
 
     private PerfAsyncContext asyncContext;
 
@@ -109,15 +115,100 @@ class PerfAsyncContextTest {
         doAnswer(invocation -> {
             verify(perfRequest).setDispatcherType(javax.servlet.DispatcherType.ASYNC);
             return null;
-        }).when(supportHandler).forward(webRequest, webResponse, "/async-target");
+        }).when(supportHandler).forward(webRequest, webResponse, "/async-target",
+                io.springperf.web.core.filter.DispatcherType.ASYNC);
 
         context.dispatch("/async-target");
 
-        verify(supportHandler).forward(webRequest, webResponse, "/async-target");
+        verify(supportHandler).forward(webRequest, webResponse, "/async-target",
+                io.springperf.web.core.filter.DispatcherType.ASYNC);
         org.mockito.InOrder inOrder = inOrder(perfRequest);
         inOrder.verify(perfRequest).setDispatcherType(javax.servlet.DispatcherType.ASYNC);
         // 分派结束后恢复原值，避免影响同一请求后续代码
         inOrder.verify(perfRequest).setDispatcherType(javax.servlet.DispatcherType.REQUEST);
+    }
+
+    @Test
+    void dispatch_withPath_resetsHandledBeforeTargetHandlerWritesResponse() {
+        io.springperf.web.http.BaseWebServerHttpResponse baseResponse = mock(
+                io.springperf.web.http.BaseWebServerHttpResponse.class);
+        PerfAsyncContext context = new PerfAsyncContext(asyncWebRequest, webRequest, baseResponse, servletRequest,
+                servletResponse, true);
+        io.springperf.web.support.SupportDispatcherHandler supportHandler = mock(
+                io.springperf.web.support.SupportDispatcherHandler.class);
+        io.springperf.web.context.WebContext webContext = mock(io.springperf.web.context.WebContext.class);
+        when(webRequest.getWebContext()).thenReturn(webContext);
+        when(webContext.getDispatcherHandler()).thenReturn(supportHandler);
+
+        context.dispatch("/async-target");
+
+        org.mockito.InOrder inOrder = inOrder(baseResponse, supportHandler);
+        inOrder.verify(baseResponse).resetHandled();
+        inOrder.verify(supportHandler).forward(webRequest, baseResponse, "/async-target",
+                io.springperf.web.core.filter.DispatcherType.ASYNC);
+    }
+
+    @Test
+    void dispatch_withPath_wrappedRequest_setsDispatcherTypeOnUnderlyingPerfRequest() {
+        PerfHttpServletRequest perfRequest = mock(PerfHttpServletRequest.class);
+        java.util.concurrent.atomic.AtomicReference<javax.servlet.DispatcherType> current = new java.util.concurrent.atomic.AtomicReference<>(
+                javax.servlet.DispatcherType.REQUEST);
+        when(perfRequest.getDispatcherType()).thenAnswer(inv -> current.get());
+        doAnswer(inv -> {
+            current.set(inv.getArgument(0));
+            return null;
+        }).when(perfRequest).setDispatcherType(any());
+        javax.servlet.http.HttpServletRequestWrapper wrapped = new javax.servlet.http.HttpServletRequestWrapper(
+                perfRequest);
+        PerfAsyncContext context = new PerfAsyncContext(asyncWebRequest, webRequest, webResponse, wrapped,
+                servletResponse, true);
+        io.springperf.web.support.SupportDispatcherHandler supportHandler = mock(
+                io.springperf.web.support.SupportDispatcherHandler.class);
+        io.springperf.web.context.WebContext webContext = mock(io.springperf.web.context.WebContext.class);
+        when(webRequest.getWebContext()).thenReturn(webContext);
+        when(webContext.getDispatcherHandler()).thenReturn(supportHandler);
+        doAnswer(invocation -> {
+            assertEquals(javax.servlet.DispatcherType.ASYNC, perfRequest.getDispatcherType(),
+                    "Filter 包装后目标 handler 看到的派发类型必须是 ASYNC");
+            return null;
+        }).when(supportHandler).forward(webRequest, webResponse, "/async-target",
+                io.springperf.web.core.filter.DispatcherType.ASYNC);
+
+        context.dispatch("/async-target");
+
+        verify(perfRequest).setDispatcherType(javax.servlet.DispatcherType.ASYNC);
+        verify(perfRequest).setDispatcherType(javax.servlet.DispatcherType.REQUEST);
+    }
+
+    @Test
+    void dispatch_withPath_advancesFrameworkAsyncState() {
+        io.springperf.web.support.SupportDispatcherHandler supportHandler = mock(
+                io.springperf.web.support.SupportDispatcherHandler.class);
+        io.springperf.web.context.WebContext webContext = mock(io.springperf.web.context.WebContext.class);
+        when(webRequest.getWebContext()).thenReturn(webContext);
+        when(webContext.getDispatcherHandler()).thenReturn(supportHandler);
+
+        asyncContext.dispatch("/async-target");
+
+        // Servlet 原生 ASYNC 再派发只收尾框架状态，不得触发 Callable/DeferredResult 的异步结果链
+        verify(asyncWebRequest).completeServletDispatch();
+        verify(asyncWebRequest, never()).dispatch();
+        assertTrue(asyncContext.isCompleted(), "dispatch 后异步周期即结束，目标 handler 里 isAsyncStarted() 应为 false");
+    }
+
+    @Test
+    void dispatch_withPath_forwardThrows_stillEndsAsyncCycle() {
+        io.springperf.web.support.SupportDispatcherHandler supportHandler = mock(
+                io.springperf.web.support.SupportDispatcherHandler.class);
+        io.springperf.web.context.WebContext webContext = mock(io.springperf.web.context.WebContext.class);
+        when(webRequest.getWebContext()).thenReturn(webContext);
+        when(webContext.getDispatcherHandler()).thenReturn(supportHandler);
+        doThrow(new RuntimeException("boom")).when(supportHandler).forward(any(), any(), anyString(),
+                any(io.springperf.web.core.filter.DispatcherType.class));
+
+        assertThrows(RuntimeException.class, () -> asyncContext.dispatch("/async-target"));
+
+        assertTrue(asyncContext.isCompleted(), "异常路径也必须结束异步周期，避免 isAsyncStarted() 永真");
     }
 
     @Test
@@ -175,8 +266,8 @@ class PerfAsyncContextTest {
     void errorHandler_firesOnErrorOnListeners() throws Exception {
         AsyncListener listener = mock(AsyncListener.class);
         asyncContext.addListener(listener);
-        org.mockito.ArgumentCaptor<java.util.function.Consumer> captor =
-                org.mockito.ArgumentCaptor.forClass(java.util.function.Consumer.class);
+        org.mockito.ArgumentCaptor<java.util.function.Consumer> captor = org.mockito.ArgumentCaptor
+                .forClass(java.util.function.Consumer.class);
         verify(asyncWebRequest).addErrorHandler(captor.capture());
         captor.getValue().accept(new RuntimeException("test"));
         verify(listener).onError(any(AsyncEvent.class));
@@ -198,25 +289,37 @@ class PerfAsyncContextTest {
     }
 
     public static class TestAsyncListener implements AsyncListener {
-        @Override public void onStartAsync(AsyncEvent event) { }
-        @Override public void onComplete(AsyncEvent event) { }
-        @Override public void onTimeout(AsyncEvent event) { }
-        @Override public void onError(AsyncEvent event) { }
+        @Override
+        public void onStartAsync(AsyncEvent event) {
+        }
+
+        @Override
+        public void onComplete(AsyncEvent event) {
+        }
+
+        @Override
+        public void onTimeout(AsyncEvent event) {
+        }
+
+        @Override
+        public void onError(AsyncEvent event) {
+        }
     }
 
     /* ==================== 补充覆盖 ==================== */
 
     @Test
     void dispatch_withPath_supportDispatcher_forwards() {
-        io.springperf.web.support.SupportDispatcherHandler supportHandler =
-                mock(io.springperf.web.support.SupportDispatcherHandler.class);
+        io.springperf.web.support.SupportDispatcherHandler supportHandler = mock(
+                io.springperf.web.support.SupportDispatcherHandler.class);
         io.springperf.web.context.WebContext webContext = mock(io.springperf.web.context.WebContext.class);
         when(webRequest.getWebContext()).thenReturn(webContext);
         when(webContext.getDispatcherHandler()).thenReturn(supportHandler);
 
         asyncContext.dispatch("/forward-target");
 
-        verify(supportHandler).forward(webRequest, webResponse, "/forward-target");
+        verify(supportHandler).forward(webRequest, webResponse, "/forward-target",
+                io.springperf.web.core.filter.DispatcherType.ASYNC);
     }
 
     @Test
@@ -256,16 +359,26 @@ class PerfAsyncContextTest {
         NoDefaultCtorListener(String required) {
         }
 
-        @Override public void onStartAsync(AsyncEvent event) { }
-        @Override public void onComplete(AsyncEvent event) { }
-        @Override public void onTimeout(AsyncEvent event) { }
-        @Override public void onError(AsyncEvent event) { }
+        @Override
+        public void onStartAsync(AsyncEvent event) {
+        }
+
+        @Override
+        public void onComplete(AsyncEvent event) {
+        }
+
+        @Override
+        public void onTimeout(AsyncEvent event) {
+        }
+
+        @Override
+        public void onError(AsyncEvent event) {
+        }
     }
 
     @Test
     void createListener_noDefaultConstructor_throwsIllegalArgument() {
-        assertThrows(IllegalArgumentException.class,
-                () -> asyncContext.createListener(NoDefaultCtorListener.class));
+        assertThrows(IllegalArgumentException.class, () -> asyncContext.createListener(NoDefaultCtorListener.class));
     }
 
     @Test

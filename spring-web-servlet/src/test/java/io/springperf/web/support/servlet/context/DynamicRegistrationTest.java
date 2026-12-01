@@ -136,8 +136,7 @@ class DynamicRegistrationTest {
         assertTrue(registration.setInitParameter("k", "v1"));
         assertFalse(registration.setInitParameter("k", "v2"), "重复设置应返回 false（规范）");
         assertEquals("v1", registration.getInitParameter("k"));
-        assertEquals(Collections.singleton("k"),
-                registration.setInitParameters(Collections.singletonMap("k", "v3")));
+        assertEquals(java.util.Collections.singleton("k"), registration.setInitParameters(java.util.Collections.singletonMap("k", "v3")));
         assertEquals("v1", registration.getInitParameters().get("k"));
     }
 
@@ -147,8 +146,7 @@ class DynamicRegistrationTest {
         registration.addMapping("/a", "/b");
 
         // 框架没有请求级安全约束模型：必须返回「一条都没应用」，而不是假装接受
-        assertEquals(new java.util.HashSet<>(java.util.Arrays.asList("/a", "/b")),
-                registration.setServletSecurity(new ServletSecurityElement()));
+        assertEquals(new java.util.HashSet<>(java.util.Arrays.asList("/a", "/b")), registration.setServletSecurity(new ServletSecurityElement()));
     }
 
     // ==================== addFilter ====================
@@ -167,27 +165,106 @@ class DynamicRegistrationTest {
     }
 
     @Test
-    void addFilter_mappingForServletNames_isUnsupported() {
+    void addFilter_mappingForServletNames_recordsNames() {
         FilterRegistration.Dynamic registration = servletContext.addFilter("dynF", new TrackingFilter());
 
-        assertThrows(UnsupportedOperationException.class,
-                () -> registration.addMappingForServletNames(null, true, "someServlet"));
+        registration.addMappingForServletNames(null, true, "someServlet", "otherServlet");
+
+        assertEquals(java.util.Arrays.asList("someServlet", "otherServlet"),
+                new java.util.ArrayList<>(registration.getServletNameMappings()));
     }
 
     @Test
-    void addFilter_insertingBeforeExistingFilters_isUnsupported() {
+    void addFilter_mappingForServletNames_rejectsInvalidInputs() {
         FilterRegistration.Dynamic registration = servletContext.addFilter("dynF", new TrackingFilter());
 
+        assertThrows(IllegalArgumentException.class, () -> registration.addMappingForServletNames(null, true));
+        assertThrows(IllegalArgumentException.class,
+                () -> registration.addMappingForServletNames(null, true, (String[]) null));
+        assertThrows(IllegalArgumentException.class, () -> registration.addMappingForServletNames(null, true, ""));
         assertThrows(UnsupportedOperationException.class,
-                () -> registration.addMappingForUrlPatterns(null, false, "/api/*"));
+                () -> registration.addMappingForServletNames(EnumSet.of(DispatcherType.ERROR), true, "someServlet"));
     }
 
     @Test
-    void addFilter_nonRequestDispatcherType_isUnsupported() {
+    void addFilter_matchAfterFalse_isRecordedOnItsOwnGroup() {
+        FilterRegistration.Dynamic registration = servletContext.addFilter("dynF", new TrackingFilter());
+        DynamicFilterRegistration dyn = (DynamicFilterRegistration) registration;
+
+        registration.addMappingForUrlPatterns(null, false, "/api/*");
+
+        assertEquals(java.util.Collections.singleton("/api/*"),
+                new java.util.HashSet<>(dyn.getUrlPatternsByTypeAndMatch().get(DispatcherType.REQUEST).get(false)),
+                "isMatchAfter=false 必须单独成组，Phase3 才能把它插到链首");
+        assertNull(dyn.getUrlPatternsByTypeAndMatch().get(DispatcherType.REQUEST).get(true),
+                "未声明 isMatchAfter=true 时不应凭空出现链尾分组");
+    }
+
+    @Test
+    void addFilter_mixedMatchAfterPerDeclaration_keepsBothGroups() {
+        FilterRegistration.Dynamic registration = servletContext.addFilter("dynF", new TrackingFilter());
+        registration.addMappingForUrlPatterns(EnumSet.of(DispatcherType.REQUEST), false, "/before/*");
+        registration.addMappingForUrlPatterns(EnumSet.of(DispatcherType.REQUEST), true, "/after/*");
+        registration.addMappingForUrlPatterns(EnumSet.of(DispatcherType.FORWARD), true, "/forward/*");
+
+        DynamicFilterRegistration dyn = (DynamicFilterRegistration) registration;
+        assertEquals(java.util.Collections.singleton("/before/*"),
+                new java.util.HashSet<>(dyn.getUrlPatternsByTypeAndMatch().get(DispatcherType.REQUEST).get(false)));
+        assertEquals(java.util.Collections.singleton("/after/*"),
+                new java.util.HashSet<>(dyn.getUrlPatternsByTypeAndMatch().get(DispatcherType.REQUEST).get(true)));
+        assertEquals(java.util.Collections.singleton("/forward/*"),
+                new java.util.HashSet<>(dyn.getUrlPatternsByTypeAndMatch().get(DispatcherType.FORWARD).get(true)));
+        assertTrue(
+                dyn.getUrlPatternsByTypeAndMatch().get(DispatcherType.REQUEST).containsKey(false)
+                        && dyn.getUrlPatternsByTypeAndMatch().get(DispatcherType.REQUEST).containsKey(true),
+                "同一 filter 同类型下两种插入位置必须都被记录");
+    }
+
+    @Test
+    void claimFilterRegistrations_isOrderedByRegistrationSequence() {
+        servletContext.addFilter("first", new TrackingFilter());
+        servletContext.addFilter("second", new TrackingFilter());
+        servletContext.addFilter("third", new TrackingFilter());
+
+        java.util.List<String> names = new java.util.ArrayList<>();
+        for (DynamicFilterRegistration registration : servletContext.claimFilterRegistrations()) {
+            names.add(registration.getName());
+        }
+        assertEquals(java.util.Arrays.asList("first", "second", "third"), names,
+                "ConcurrentHashMap 遍历无序，链首/链尾插入必须按注册序恢复");
+    }
+
+    @Test
+    void getFilterRegistrations_isOrderedByRegistrationSequence() {
+        servletContext.addFilter("first", new TrackingFilter());
+        servletContext.addFilter("second", new TrackingFilter());
+        servletContext.addFilter("third", new TrackingFilter());
+
+        assertEquals(java.util.Arrays.asList("first", "second", "third"),
+                new java.util.ArrayList<>(servletContext.getFilterRegistrations().keySet()),
+                "查询视图也须与 claimFilterRegistrations/filter 链保持同一注册序");
+    }
+
+    @Test
+    void addFilter_errorDispatcherType_isUnsupported() {
         FilterRegistration.Dynamic registration = servletContext.addFilter("dynF", new TrackingFilter());
 
         assertThrows(UnsupportedOperationException.class,
                 () -> registration.addMappingForUrlPatterns(EnumSet.of(DispatcherType.ERROR), true, "/api/*"));
+    }
+
+    @Test
+    void addFilter_forwardDispatcherType_isAccepted() {
+        FilterRegistration.Dynamic registration = servletContext.addFilter("dynF", new TrackingFilter());
+
+        registration.addMappingForUrlPatterns(
+                EnumSet.of(DispatcherType.FORWARD, DispatcherType.INCLUDE, DispatcherType.ASYNC), true, "/api/*");
+
+        DynamicFilterRegistration dyn = (DynamicFilterRegistration) registration;
+        assertEquals(java.util.Collections.singleton("/api/*"), new java.util.HashSet<>(dyn.getUrlPatternsByType().get(DispatcherType.FORWARD)));
+        assertEquals(java.util.Collections.singleton("/api/*"), new java.util.HashSet<>(dyn.getUrlPatternsByType().get(DispatcherType.INCLUDE)));
+        assertEquals(java.util.Collections.singleton("/api/*"), new java.util.HashSet<>(dyn.getUrlPatternsByType().get(DispatcherType.ASYNC)));
+        assertNull(dyn.getUrlPatternsByType().get(DispatcherType.REQUEST));
     }
 
     @Test
@@ -219,6 +296,7 @@ class DynamicRegistrationTest {
 
         assertThrows(IllegalStateException.class, () -> servletContext.addServlet("n", mock(Servlet.class)));
         assertThrows(IllegalStateException.class, () -> servletContext.addFilter("n", new TrackingFilter()));
+        assertThrows(IllegalStateException.class, () -> servletContext.addJspFile("n", "/x.jsp"));
         // 已登记的注册项同样必须拒绝：Phase1/Phase3 之后这些修改永远不会被认领，静默接受等于骗调用方
         assertThrows(IllegalStateException.class, () -> servletRegistration.addMapping("/late"));
         assertThrows(IllegalStateException.class, () -> servletRegistration.setInitParameter("k", "v"));
@@ -227,12 +305,40 @@ class DynamicRegistrationTest {
                 () -> servletRegistration.setServletSecurity(new ServletSecurityElement()));
         assertThrows(IllegalStateException.class,
                 () -> filterRegistration.addMappingForUrlPatterns(null, true, "/late/*"));
+        assertThrows(IllegalStateException.class,
+                () -> filterRegistration.addMappingForServletNames(null, true, "late"));
         assertThrows(IllegalStateException.class, () -> filterRegistration.setInitParameter("k", "v"));
     }
 
     @Test
-    void addJspFile_isUnsupportedRegardlessOfWindow() {
-        assertThrows(UnsupportedOperationException.class, () -> servletContext.addJspFile("n", "/x.jsp"));
+    void addJspFile_registersServletRenderingFixedJsp() {
+        ServletRegistration.Dynamic registration = servletContext.addJspFile("dynJsp", "/jsp/hello.jsp");
+        registration.addMapping("/hello");
+
+        assertSame(registration, servletContext.getServletRegistration("dynJsp"));
+        assertTrue(registration.getMappings().contains("/hello"));
+        io.springperf.web.support.servlet.JspFileServlet servlet = assertInstanceOf(
+                io.springperf.web.support.servlet.JspFileServlet.class,
+                ((DynamicServletRegistration) registration).getServlet());
+        assertEquals("/jsp/hello.jsp", servlet.getJspFile());
+    }
+
+    @Test
+    void addJspFile_mappingCoveringOwnJspFile_isRejectedAtRegistration() {
+        ServletRegistration.Dynamic registration = servletContext.addJspFile("dynJsp", "/jsp/hello.jsp");
+
+        assertThrows(IllegalArgumentException.class, () -> registration.addMapping("/jsp/hello.jsp"));
+        assertThrows(IllegalArgumentException.class, () -> registration.addMapping("/jsp/*"));
+        assertThrows(IllegalArgumentException.class, () -> registration.addMapping("*.jsp"));
+        assertTrue(registration.addMapping("/hello").isEmpty());
+    }
+
+    @Test
+    void addJspFile_rejectsInvalidJspPath() {
+        assertThrows(IllegalArgumentException.class, () -> servletContext.addJspFile("a", null));
+        assertThrows(IllegalArgumentException.class, () -> servletContext.addJspFile("b", "  "));
+        assertThrows(IllegalArgumentException.class, () -> servletContext.addJspFile("c", "jsp/hello.jsp"));
+        assertThrows(IllegalArgumentException.class, () -> servletContext.addJspFile("d", "/jsp/hello.html"));
     }
 
     /** 公开无参构造器，供 addServlet(String, String) / createServlet 反射实例化。 */
@@ -310,15 +416,14 @@ class DynamicRegistrationTest {
         registration.setAsyncSupported(true);
 
         assertEquals("admin", registration.getRunAsRole(), "setRunAsRole 是唯一有状态的 setter");
-        assertEquals(java.util.Collections.singleton("/keep"), new java.util.LinkedHashSet<>(registration.getMappings()));
+        assertEquals(java.util.Collections.singleton("/keep"), new java.util.HashSet<>(registration.getMappings()));
     }
 
     @Test
     void filterAddMapping_rejectsNullOrEmptyUrlPatterns() {
         FilterRegistration.Dynamic registration = servletContext.addFilter("f", new TrackingFilter());
 
-        assertThrows(IllegalArgumentException.class,
-                () -> registration.addMappingForUrlPatterns(null, true));
+        assertThrows(IllegalArgumentException.class, () -> registration.addMappingForUrlPatterns(null, true));
         assertThrows(IllegalArgumentException.class,
                 () -> registration.addMappingForUrlPatterns(null, true, (String[]) null));
     }
@@ -331,7 +436,7 @@ class DynamicRegistrationTest {
         registration.addMappingForUrlPatterns(EnumSet.noneOf(DispatcherType.class), true, "/b");
         registration.addMappingForUrlPatterns(EnumSet.of(DispatcherType.REQUEST), true, "/c");
 
-        assertEquals(new java.util.LinkedHashSet<>(java.util.Arrays.asList("/a", "/b", "/c")), new java.util.LinkedHashSet<>(registration.getUrlPatternMappings()));
+        assertEquals(new java.util.HashSet<>(java.util.Arrays.asList("/a", "/b", "/c")), new java.util.HashSet<>(registration.getUrlPatternMappings()));
     }
 
     @Test
@@ -382,15 +487,31 @@ class DynamicRegistrationTest {
         registration.setAsyncSupported(true);
 
         assertEquals("v", registration.getInitParameter("k"));
-        assertEquals(java.util.Collections.singleton("/a"), new java.util.LinkedHashSet<>(registration.getUrlPatternMappings()));
+        assertEquals(java.util.Collections.singleton("/a"), new java.util.HashSet<>(registration.getUrlPatternMappings()));
     }
 
     @Test
-    void filterAddMapping_multipleDispatcherTypesIsUnsupported() {
+    void filterAddMapping_multipleDispatcherTypesAreRecordedPerType() {
         FilterRegistration.Dynamic registration = servletContext.addFilter("f", new TrackingFilter());
 
-        assertThrows(UnsupportedOperationException.class,
-                () -> registration.addMappingForUrlPatterns(
-                        EnumSet.of(DispatcherType.REQUEST, DispatcherType.FORWARD), true, "/d"));
+        registration.addMappingForUrlPatterns(EnumSet.of(DispatcherType.REQUEST, DispatcherType.FORWARD), true, "/d");
+
+        DynamicFilterRegistration dyn = (DynamicFilterRegistration) registration;
+        assertEquals(java.util.Collections.singleton("/d"), new java.util.HashSet<>(dyn.getUrlPatternsByType().get(DispatcherType.REQUEST)));
+        assertEquals(java.util.Collections.singleton("/d"), new java.util.HashSet<>(dyn.getUrlPatternsByType().get(DispatcherType.FORWARD)));
+        assertNull(dyn.getUrlPatternsByType().get(DispatcherType.INCLUDE));
+    }
+
+    @Test
+    void filterAddMapping_differentTypesDoNotWidenEachOther() {
+        FilterRegistration.Dynamic registration = servletContext.addFilter("f", new TrackingFilter());
+
+        registration.addMappingForUrlPatterns(EnumSet.of(DispatcherType.REQUEST), true, "/req");
+        registration.addMappingForUrlPatterns(EnumSet.of(DispatcherType.FORWARD), true, "/fwd");
+
+        DynamicFilterRegistration dyn = (DynamicFilterRegistration) registration;
+        assertEquals(java.util.Collections.singleton("/req"), new java.util.HashSet<>(dyn.getUrlPatternsByType().get(DispatcherType.REQUEST)));
+        assertEquals(java.util.Collections.singleton("/fwd"), new java.util.HashSet<>(dyn.getUrlPatternsByType().get(DispatcherType.FORWARD)));
+        assertEquals(new java.util.HashSet<>(java.util.Arrays.asList("/req", "/fwd")), new java.util.HashSet<>(registration.getUrlPatternMappings()));
     }
 }

@@ -73,6 +73,9 @@ public class PerfServletContext implements ServletContext, LifecycleWebComponent
     /** Filter 注册表：Spring bean filter 由 {@code SupportWebFilterRegistry} 自行收集，这里只放 {@code addFilter} 的动态项。 */
     private final java.util.concurrent.ConcurrentMap<String, DynamicFilterRegistration> filterRegistrations = new java.util.concurrent.ConcurrentHashMap<>();
 
+    /** 动态 filter 的注册序号：{@code ConcurrentHashMap} 遍历无序，filter 链插入位置必须按注册先后才稳定。 */
+    private final java.util.concurrent.atomic.AtomicLong filterRegistrationSequence = new java.util.concurrent.atomic.AtomicLong();
+
     /** url-pattern → servlet name：同一 pattern 不允许被两个 servlet 占用（规范要求由 addMapping 返回冲突集合）。 */
     private final java.util.concurrent.ConcurrentHashMap<String, String> urlPatternOwners = new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -597,9 +600,22 @@ public class PerfServletContext implements ServletContext, LifecycleWebComponent
 
     @Override
     public ServletRegistration.Dynamic addJspFile(String servletName, String jspFile) {
-        // JSP 已有统一路由（JspViewResolver#/**/*.jsp），再开一个 servlet 级 jspFile 映射会与它竞争同一条路径
-        throw new UnsupportedOperationException("addJspFile is not supported: JSPs are routed by JspViewResolver "
-                + "(/**/*.jsp). Return a 'jsp:name' view, or addServlet(JasperJspServlet.class) with an explicit mapping.");
+        requireRegistrationOpen("addJspFile");
+        String name = validateRegistrationName(servletName);
+        if (jspFile == null || jspFile.trim().isEmpty()) {
+            throw new IllegalArgumentException("jspFile must not be null or empty");
+        }
+        String path = jspFile.trim();
+        if (!path.startsWith("/")) {
+            throw new IllegalArgumentException(
+                    "jspFile must be an absolute context path starting with '/': " + jspFile);
+        }
+        if (!path.endsWith(".jsp")) {
+            throw new IllegalArgumentException(
+                    "jspFile must end with '.jsp' (only /**/*.jsp is routed to Jasper): " + jspFile);
+        }
+        // 与 addServlet 共用同一张注册表：调用方随后 addMapping 指定 URL，请求命中后转发到这个固定的 jspFile。
+        return addServlet(name, new io.springperf.web.support.servlet.JspFileServlet(path));
     }
 
     @Override
@@ -709,7 +725,8 @@ public class PerfServletContext implements ServletContext, LifecycleWebComponent
         if (filter == null) {
             throw new IllegalArgumentException("Filter must not be null");
         }
-        DynamicFilterRegistration registration = new DynamicFilterRegistration(name, filter, this);
+        DynamicFilterRegistration registration = new DynamicFilterRegistration(name, filter, this,
+                filterRegistrationSequence.incrementAndGet());
         if (filterRegistrations.putIfAbsent(name, registration) != null) {
             throw new IllegalArgumentException(
                     "A filter registration with name '" + name + "' already exists in this ServletContext");
@@ -741,7 +758,14 @@ public class PerfServletContext implements ServletContext, LifecycleWebComponent
 
     @Override
     public Map<String, ? extends FilterRegistration> getFilterRegistrations() {
-        return Collections.unmodifiableMap(new java.util.LinkedHashMap<>(filterRegistrations));
+        // 与 claimFilterRegistrations() 保持同一顺序：ConcurrentHashMap 的遍历序不代表 filter 链顺序。
+        java.util.List<DynamicFilterRegistration> ordered = new java.util.ArrayList<>(filterRegistrations.values());
+        ordered.sort(java.util.Comparator.comparingLong(DynamicFilterRegistration::getRegistrationOrder));
+        java.util.Map<String, DynamicFilterRegistration> result = new java.util.LinkedHashMap<>();
+        for (DynamicFilterRegistration registration : ordered) {
+            result.put(registration.getName(), registration);
+        }
+        return Collections.unmodifiableMap(result);
     }
 
     /**
@@ -758,6 +782,8 @@ public class PerfServletContext implements ServletContext, LifecycleWebComponent
                 claimed.add(registration);
             }
         }
+        // 恢复注册先后：链首/链尾插入的相对顺序依赖它，不能交给 ConcurrentHashMap 的遍历顺序
+        claimed.sort(java.util.Comparator.comparingLong(DynamicFilterRegistration::getRegistrationOrder));
         return claimed;
     }
 

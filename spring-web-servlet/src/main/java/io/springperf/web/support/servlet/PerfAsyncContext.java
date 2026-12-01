@@ -110,17 +110,34 @@ public class PerfAsyncContext implements AsyncContext {
     public void dispatch(String path) {
         WebContext webContext = webRequest.getWebContext();
         DispatcherHandler dispatcher = webContext.getDispatcherHandler();
-        if (dispatcher instanceof SupportDispatcherHandler) {
-            DispatcherType original = switchDispatcherTypeToAsync();
-            try {
-                ((SupportDispatcherHandler) dispatcher).forward(webRequest, webResponse, path);
-            } finally {
-                restoreDispatcherType(original);
+        try {
+            if (dispatcher instanceof SupportDispatcherHandler) {
+                // 异步初始解析已把响应标记 handled；dispatch(path) 由目标 handler 重新生成响应体，
+                // 不复位的话 ReturnValueResolverRegistry.skipResolve 会直接跳过写入，客户端拿到空响应。
+                // 走接口方法而不是判断具体类型：包装器会把复位级联到真正持有标记的响应上。
+                webResponse.resetHandled();
+                // Servlet 原生 ASYNC 再派发不走框架异步结果链：先结束框架侧异步状态并归还持有者。
+                // 否则目标 handler 收尾时 isAsyncStarted/isAsyncDispatched 仍为 true，跳过 endStream()，客户端挂到读超时。
+                asyncWebRequest.completeServletDispatch();
+                // 规范：dispatch 之后异步周期即结束，目标 handler 里 request.isAsyncStarted() 应为 false。
+                endAsyncCycle();
+                PerfHttpServletRequest perfRequest = resolvePerfRequest();
+                DispatcherType original = switchDispatcherTypeToAsync(perfRequest);
+                try {
+                    // 派发类型显式传入（ASYNC），不再借请求属性中转
+                    ((SupportDispatcherHandler) dispatcher).forward(webRequest, webResponse, path,
+                            io.springperf.web.core.filter.DispatcherType.ASYNC);
+                } finally {
+                    restoreDispatcherType(perfRequest, original);
+                }
+            } else {
+                asyncWebRequest.dispatch();
             }
-        } else {
-            asyncWebRequest.dispatch();
+        } finally {
+            // 异常路径也必须结束异步周期，避免 completed 卡在 false 导致 isAsyncStarted() 永真。
+            // endAsyncCycle 幂等，前面的正常结束不会被重复触发。
+            endAsyncCycle();
         }
-        endAsyncCycle();
     }
 
     @Override
@@ -143,6 +160,11 @@ public class PerfAsyncContext implements AsyncContext {
         fireOnComplete();
     }
 
+    /** 解包后的底层框架请求；Filter 包装不影响派发类型切换。 */
+    private PerfHttpServletRequest resolvePerfRequest() {
+        return PerfRequestDispatcher.resolvePerfRequest(servletRequest, webRequest);
+    }
+
     /**
      * 异步分派期间 Servlet 层看到的 DispatcherType 必须是 {@code ASYNC}。
      * <p>
@@ -150,21 +172,20 @@ public class PerfAsyncContext implements AsyncContext {
      * {@code request.getDispatcherType()} 会停留在 REQUEST/FORWARD， 依赖该值区分「首次请求 / 异步重放」的业务代码会走错分支。
      * </p>
      *
-     * @return 原 DispatcherType（非 {@link PerfHttpServletRequest} 时返回 null）
+     * @return 原 DispatcherType（无底层框架请求时返回 null）
      */
-    private DispatcherType switchDispatcherTypeToAsync() {
-        if (servletRequest instanceof PerfHttpServletRequest) {
-            PerfHttpServletRequest perfRequest = (PerfHttpServletRequest) servletRequest;
-            DispatcherType original = perfRequest.getDispatcherType();
-            perfRequest.setDispatcherType(DispatcherType.ASYNC);
-            return original;
+    private DispatcherType switchDispatcherTypeToAsync(PerfHttpServletRequest perfRequest) {
+        if (perfRequest == null) {
+            return null;
         }
-        return null;
+        DispatcherType original = perfRequest.getDispatcherType();
+        perfRequest.setDispatcherType(DispatcherType.ASYNC);
+        return original;
     }
 
-    private void restoreDispatcherType(DispatcherType original) {
-        if (original != null && servletRequest instanceof PerfHttpServletRequest) {
-            ((PerfHttpServletRequest) servletRequest).setDispatcherType(original);
+    private void restoreDispatcherType(PerfHttpServletRequest perfRequest, DispatcherType original) {
+        if (perfRequest != null && original != null) {
+            perfRequest.setDispatcherType(original);
         }
     }
 

@@ -86,7 +86,8 @@ class PerfRequestDispatcherTest {
                 }
             }
             return null;
-        }).when(dispatcherHandler).include(any(), any(), any());
+        }).when(dispatcherHandler).include(any(), any(), any(),
+                eq(io.springperf.web.core.filter.DispatcherType.INCLUDE));
         return snapshot;
     }
 
@@ -122,7 +123,8 @@ class PerfRequestDispatcherTest {
         verify(webResponse).resetBuffer();
         verify(webResponse, never()).setStatusCode(org.springframework.http.HttpStatus.OK);
         verify(headers, never()).clear();
-        verify(dispatcherHandler).forward(eq(webRequest), eq(webResponse), eq("/target"));
+        verify(dispatcherHandler).forward(eq(webRequest), eq(webResponse), eq("/target"),
+                eq(io.springperf.web.core.filter.DispatcherType.FORWARD));
     }
 
     @Test
@@ -155,7 +157,8 @@ class PerfRequestDispatcherTest {
 
         assertEquals(DispatcherType.REQUEST, servletRequest.getDispatcherType(), "返回后应恢复 REQUEST");
         assertNoIncludeAttributesLeaked();
-        verify(dispatcherHandler).include(eq(webRequest), any(WebServerHttpResponse.class), eq("/target"));
+        verify(dispatcherHandler).include(eq(webRequest), any(WebServerHttpResponse.class), eq("/target"),
+                eq(io.springperf.web.core.filter.DispatcherType.INCLUDE));
     }
 
     @Test
@@ -197,7 +200,8 @@ class PerfRequestDispatcherTest {
         assertEquals("/target", snapshot.get(RequestDispatcher.INCLUDE_SERVLET_PATH));
         assertEquals("/api/target", snapshot.get(RequestDispatcher.INCLUDE_REQUEST_URI), "REQUEST_URI 不得带查询串");
         // path 原样下传：ForwardWebServerHttpRequest 会自行拆出纯路径
-        verify(dispatcherHandler).include(eq(webRequest), any(WebServerHttpResponse.class), eq("/target?x=1"));
+        verify(dispatcherHandler).include(eq(webRequest), any(WebServerHttpResponse.class), eq("/target?x=1"),
+                eq(io.springperf.web.core.filter.DispatcherType.INCLUDE));
         assertNoIncludeAttributesLeaked();
     }
 
@@ -254,7 +258,8 @@ class PerfRequestDispatcherTest {
             assertEquals("/api/target", attributes.get(RequestDispatcher.INCLUDE_REQUEST_URI),
                     "异常路径下属性也必须已写入目标值");
             throw new RuntimeException("include failed");
-        }).when(dispatcherHandler).include(any(), any(), any());
+        }).when(dispatcherHandler).include(any(), any(), any(),
+                eq(io.springperf.web.core.filter.DispatcherType.INCLUDE));
 
         assertThrows(RuntimeException.class, () -> dispatcher.include(servletRequest, servletResponse));
         assertEquals(DispatcherType.REQUEST, servletRequest.getDispatcherType());
@@ -306,7 +311,8 @@ class PerfRequestDispatcherTest {
 
         dispatcher.forward(wrapped, servletResponse);
 
-        verify(dispatcherHandler).forward(eq(webRequest), eq(webResponse), eq("/target"));
+        verify(dispatcherHandler).forward(eq(webRequest), eq(webResponse), eq("/target"),
+                eq(io.springperf.web.core.filter.DispatcherType.FORWARD));
     }
 
     @Test
@@ -317,7 +323,8 @@ class PerfRequestDispatcherTest {
 
         dispatcher.forward(servletRequest, wrapped);
 
-        verify(dispatcherHandler).forward(eq(webRequest), eq(webResponse), eq("/target"));
+        verify(dispatcherHandler).forward(eq(webRequest), eq(webResponse), eq("/target"),
+                eq(io.springperf.web.core.filter.DispatcherType.FORWARD));
     }
 
     @Test
@@ -327,7 +334,8 @@ class PerfRequestDispatcherTest {
 
         dispatcher.include(servletRequest, wrapped);
 
-        verify(dispatcherHandler).include(eq(webRequest), any(WebServerHttpResponse.class), eq("/target"));
+        verify(dispatcherHandler).include(eq(webRequest), any(WebServerHttpResponse.class), eq("/target"),
+                eq(io.springperf.web.core.filter.DispatcherType.INCLUDE));
     }
 
     @Test
@@ -351,5 +359,35 @@ class PerfRequestDispatcherTest {
 
         assertThrows(javax.servlet.ServletException.class,
                 () -> dispatcher.forward(servletRequest, servletResponse));
+    }
+
+    @Test
+    void forward_wrappedRequest_setsDispatcherTypeOnUnderlyingPerfRequest() throws Exception {
+        when(webResponse.isCommitted()).thenReturn(false);
+        javax.servlet.http.HttpServletRequestWrapper wrapped = new javax.servlet.http.HttpServletRequestWrapper(
+                servletRequest);
+
+        dispatcher.forward(wrapped, servletResponse);
+
+        assertEquals(DispatcherType.FORWARD, servletRequest.getDispatcherType(),
+                "Filter 包装后仍须把派发类型写到底层 PerfHttpServletRequest");
+    }
+
+    @Test
+    void include_wrappedRequest_setsAndRestoresDispatcherTypeOnUnderlyingPerfRequest() throws Exception {
+        servletRequest.setDispatcherType(DispatcherType.FORWARD);
+        Map<String, Object> seen = new HashMap<>();
+        doAnswer(inv -> {
+            seen.put("type", servletRequest.getDispatcherType());
+            return null;
+        }).when(dispatcherHandler).include(any(), any(), any(),
+                eq(io.springperf.web.core.filter.DispatcherType.INCLUDE));
+        javax.servlet.http.HttpServletRequestWrapper wrapped = new javax.servlet.http.HttpServletRequestWrapper(
+                servletRequest);
+
+        dispatcher.include(wrapped, servletResponse);
+
+        assertEquals(DispatcherType.INCLUDE, seen.get("type"), "include 期间底层请求必须报告 INCLUDE");
+        assertEquals(DispatcherType.FORWARD, servletRequest.getDispatcherType(), "include 返回后须恢复外层派发类型");
     }
 }

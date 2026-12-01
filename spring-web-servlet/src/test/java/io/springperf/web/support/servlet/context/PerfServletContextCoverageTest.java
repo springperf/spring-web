@@ -473,9 +473,9 @@ class PerfServletContextCoverageTest {
     }
 
     @Test
-    void addJspFile_isRejectedWithGuidance() {
-        // JSP 已有统一路由（JspViewResolver#/**/*.jsp），servlet 级 jspFile 映射会与它竞争同一条路径
-        assertThrows(UnsupportedOperationException.class, () -> servletContext.addJspFile("n", "x.jsp"));
+    void addJspFile_requiresAbsoluteJspPath() {
+        assertThrows(IllegalArgumentException.class, () -> servletContext.addJspFile("n", "x.jsp"));
+        assertNotNull(servletContext.addJspFile("ok", "/jsp/x.jsp"), "绝对路径应能登记 jspFile servlet");
     }
 
     @Test
