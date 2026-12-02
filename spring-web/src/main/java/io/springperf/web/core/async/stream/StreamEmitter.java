@@ -93,8 +93,14 @@ public abstract class StreamEmitter<T> {
         }
         synchronized (this) {
             if (this.streamSender != null) {
+                // 无锁读到 null 后 initialize() 抢先设置了 sender：仍交给 sender 自己的 completed 校验。
                 this.streamSender.send(payload);
             } else {
+                // 无锁早读到 complete 与进入本锁之间可能被另一线程 complete()（complete() 也持有本锁）。
+                // 入队路径没有 sender 可校验，必须重读 complete，否则 initialize() 会在终止块之后把数据发出去。
+                if (complete.get()) {
+                    throw new IllegalStateException("StreamEmitter has already been completed; send() is not allowed");
+                }
                 earlySendDataList.add(payload);
             }
         }
