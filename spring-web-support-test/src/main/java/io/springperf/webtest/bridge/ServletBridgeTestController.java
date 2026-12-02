@@ -381,6 +381,16 @@ public class ServletBridgeTestController {
         return "async-dispatched";
     }
 
+    /**
+     * 原生 Servlet 异步：写入 body 后只调用 complete()（不 flush），用于验证响应是否正确提交。
+     */
+    @GetMapping("/async-complete-no-flush")
+    public void asyncCompleteNoFlush(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        jakarta.servlet.AsyncContext asyncContext = request.startAsync();
+        response.getWriter().write("async-complete-body");
+        asyncContext.complete();
+    }
+
     @PostMapping("/parts")
     public Map<String, Object> getParts(HttpServletRequest request) throws Exception {
         Map<String, Object> result = new HashMap<>();
