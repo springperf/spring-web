@@ -204,13 +204,27 @@ public abstract class BaseWebServerHttpRequest implements WebServerHttpRequest, 
         return map == null ? null : (T) map.get(FAST_ATTR_PREFIX + idx);
     }
 
+    /**
+     * 写入类型化属性。{@code value == null} 与 String 键版本同义：等价于移除。
+     * <p>
+     * 非 fast 槽位走 {@link java.util.concurrent.ConcurrentHashMap}，它拒绝 null 值——嵌套派发/异步重放会用 {@code setAttribute(key, null)}
+     * 表达「清掉快照」，不在这里拦一道就会在业务线程抛 NPE。
+     * </p>
+     */
     public <T> void setAttribute(RequestAttribute<T> key, T value) {
         int idx = key.getIndex();
         if (idx < fastAttributes.length) {
             fastAttributes[idx] = value;
-        } else {
-            attributes().put(FAST_ATTR_PREFIX + idx, value);
+            return;
         }
+        if (value == null) {
+            Map<String, Object> map = attributes;
+            if (map != null) {
+                map.remove(FAST_ATTR_PREFIX + idx);
+            }
+            return;
+        }
+        attributes().put(FAST_ATTR_PREFIX + idx, value);
     }
 
     public WebContext getWebContext() {

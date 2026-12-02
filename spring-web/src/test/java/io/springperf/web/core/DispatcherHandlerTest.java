@@ -32,6 +32,7 @@ import io.springperf.web.core.cors.CorsRegistry;
 import io.springperf.web.core.exception.ExceptionRegistry;
 import io.springperf.web.core.filter.DispatcherType;
 import io.springperf.web.core.filter.WebFilterRegistry;
+import io.springperf.web.core.interceptor.HandlerInterceptor;
 import io.springperf.web.core.interceptor.InterceptorRegistry;
 import io.springperf.web.core.mapping.MappingRegistry;
 import io.springperf.web.core.mapping.MappingResult;
@@ -489,6 +490,66 @@ class DispatcherHandlerTest {
 
         verify(metrics).recordRequest("GET", "/api/users/{id}", 200, 400L);
         verify(returnValueResolverRegistry).resolveReturnValue(concurrentResult, mappingContext, req, resp);
+    }
+
+    @Test
+    void doHandle_asyncRequest_capturesDispatchStateBeforeHandover() throws Throwable {
+        WebServerHttpRequest req = createRequest();
+        WebServerHttpResponse resp = mock(WebServerHttpResponse.class);
+        PathMappingContext mappingContext = mock(PathMappingContext.class);
+        MappingResult matched = MappingResult.matched(mappingContext);
+        MappingResult.set(req, matched);
+        when(corsRegistry.corsHandle(req, resp)).thenReturn(false);
+        when(interceptorRegistry.preHandle(req, resp)).thenReturn(true);
+        when(resp.getStatus()).thenReturn(HttpStatus.OK);
+        Object[] args = new Object[] {};
+        when(argumentResolverRegistry.resolveArguments(mappingContext, req, resp)).thenReturn(args);
+        when(mappingContext.invoke(args, req, resp)).thenReturn(new Object());
+        List<HandlerInterceptor> resolved = List.of(mock(HandlerInterceptor.class));
+        when(interceptorRegistry.currentInterceptors(req)).thenReturn(resolved);
+
+        PerfAsyncWebRequest asyncWebRequest = mock(PerfAsyncWebRequest.class);
+        when(asyncWebRequest.isAsyncStarted()).thenReturn(true);
+        bindAsyncRequest(req, asyncWebRequest);
+
+        handler.doHandle(req, resp, mappingContext);
+
+        // 快照必须发生在交棒前：此后 forward/include 的 finally 会把请求级状态还原成外层
+        verify(asyncWebRequest).captureDispatchState(matched, resolved);
+    }
+
+    @Test
+    void asyncDispatchBody_appliesCapturedStateAndRestoresAfterwards() throws Throwable {
+        WebServerHttpRequest req = createRequest();
+        WebServerHttpResponse resp = mock(WebServerHttpResponse.class);
+        when(resp.getStatus()).thenReturn(HttpStatus.OK);
+        when(req.getMethodValue()).thenReturn("GET");
+        PathMappingContext outerCtx = mock(PathMappingContext.class);
+        PathMappingContext targetCtx = mock(PathMappingContext.class);
+        when(targetCtx.getPathRule()).thenReturn("/forward/target");
+        MappingResult outer = MappingResult.matched(outerCtx);
+        MappingResult target = MappingResult.matched(targetCtx);
+        MappingResult.set(req, outer);
+
+        List<HandlerInterceptor> targetInterceptors = List.of(mock(HandlerInterceptor.class));
+        List<HandlerInterceptor> outerInterceptors = List.of(mock(HandlerInterceptor.class));
+        PerfAsyncWebRequest asyncWebRequest = mock(PerfAsyncWebRequest.class);
+        when(asyncWebRequest.hasDispatchState()).thenReturn(true);
+        when(asyncWebRequest.getDispatchMapping()).thenReturn(target);
+        when(asyncWebRequest.getDispatchInterceptors()).thenReturn(targetInterceptors);
+        Object concurrentResult = new Object();
+        when(asyncWebRequest.getConcurrentResult()).thenReturn(concurrentResult);
+        when(interceptorRegistry.swapInterceptors(req, targetInterceptors)).thenReturn(outerInterceptors);
+        bindAsyncRequest(req, asyncWebRequest);
+
+        handler.asyncDispatchBody(req, resp);
+
+        // 重放必须按「发起异步那次派发」的映射解析返回值，而不是被 finally 还原后的外层映射
+        verify(returnValueResolverRegistry).resolveReturnValue(concurrentResult, targetCtx, req, resp);
+        org.mockito.InOrder order = inOrder(interceptorRegistry);
+        order.verify(interceptorRegistry).swapInterceptors(req, targetInterceptors);
+        order.verify(interceptorRegistry).swapInterceptors(req, outerInterceptors);
+        assertSame(outer, MappingResult.get(req), "异步重放结束后应还原进入前的映射");
     }
 
     @Test

@@ -13,6 +13,7 @@ import io.springperf.web.core.cors.CorsUtils;
 import io.springperf.web.core.exception.ExceptionRegistry;
 import io.springperf.web.core.exception.StacklessResponseStatusException;
 import io.springperf.web.core.filter.WebFilterRegistry;
+import io.springperf.web.core.interceptor.HandlerInterceptor;
 import io.springperf.web.core.interceptor.InterceptorRegistry;
 import io.springperf.web.core.mapping.MappingRegistry;
 import io.springperf.web.core.mapping.MappingResult;
@@ -35,6 +36,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
@@ -460,9 +462,14 @@ public class DispatcherHandler extends BaseWebComponent implements HttpHandler {
             handleException(ex, req, resp);
         } finally {
             if (AsyncSupportUtils.isAsyncRequest(req)) {
-                interceptorRegistry.afterConcurrentHandlingStarted(req, resp);
                 // 起始时间挂到已绑定的异步持有者上：同步请求不必为它占用类型化属性槽
                 PerfAsyncWebRequest asyncWebRequest = AsyncSupportUtils.getAsyncWebRequest(req, resp);
+                // 交棒给异步前快照「本次派发」的 mapping 与拦截器列表。本次派发可能是 forward/include 的内层派发，
+                // 其请求级状态会在外层 return 时被还原；异步重放晚于那个时点，不靠快照就会按外层 handler 解析返回值、
+                // 并把 afterCompletion 错发给外层拦截器（目标拦截器反而漏收）。
+                asyncWebRequest.captureDispatchState(MappingResult.get(req),
+                        interceptorRegistry.currentInterceptors(req));
+                interceptorRegistry.afterConcurrentHandlingStarted(req, resp);
                 asyncWebRequest.setMetricsStartNanos(start);
                 try {
                     asyncWebRequest.executeAsyncReadyCallback();
@@ -601,6 +608,19 @@ public class DispatcherHandler extends BaseWebComponent implements HttpHandler {
     public void asyncDispatchBody(WebServerHttpRequest req, WebServerHttpResponse resp) {
         // handled 复位已由 asyncDispatch 在 filter 链之前完成（见该方法注释）
         PerfAsyncWebRequest asyncWebRequest = AsyncSupportUtils.getAsyncWebRequestOrNull(req);
+        // 套用交棒时快照的派发状态：异步重放不重做映射，但 mapping 与拦截器必须仍是「发起异步那次派发」的那一份，
+        // 否则 forward/include 的目标 handler 会按外层映射解析返回值、按外层拦截器收尾。
+        MappingResult previousMapping = null;
+        List<HandlerInterceptor> previousInterceptors = null;
+        boolean dispatchStateApplied = asyncWebRequest != null && asyncWebRequest.hasDispatchState();
+        if (dispatchStateApplied) {
+            previousMapping = MappingResult.get(req);
+            MappingResult capturedMapping = asyncWebRequest.getDispatchMapping();
+            if (capturedMapping != null) {
+                MappingResult.set(req, capturedMapping);
+            }
+            previousInterceptors = interceptorRegistry.swapInterceptors(req, asyncWebRequest.getDispatchInterceptors());
+        }
         Object concurrentResult = asyncWebRequest != null ? asyncWebRequest.getConcurrentResult() : null;
         Object result = null;
         Throwable exception = null;
@@ -630,6 +650,11 @@ public class DispatcherHandler extends BaseWebComponent implements HttpHandler {
                 PathMappingContext ctx = PathMappingContext.get(req);
                 metrics.recordRequest(req.getMethodValue(), ctx != null ? ctx.getPathRule() : null,
                         resp.getStatus().value(), metrics.getNanoTime() - asyncWebRequest.getMetricsStartNanos());
+            }
+            if (dispatchStateApplied) {
+                // 异步周期已在本方法内收尾，这里只是把请求级状态还原成进入时的样子，避免下一次派发（或测试断言）读到快照。
+                MappingResult.set(req, previousMapping);
+                interceptorRegistry.swapInterceptors(req, previousInterceptors);
             }
         }
     }
