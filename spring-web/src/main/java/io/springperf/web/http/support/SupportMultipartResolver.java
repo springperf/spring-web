@@ -44,6 +44,15 @@ public class SupportMultipartResolver {
     protected HttpPostRequestDecoder decoder;
     boolean currentMultipart = false;
 
+    /**
+     * 本次请求是否已打过解码失败日志。
+     * <p>
+     * 帧大小异常时 {@code decoder.offer()} 会对同一个请求的每个 chunk 连续抛错，逐条打日志等于由客户端控制日志量。 每个请求只保留第一条；{@link #abort()} 后不再重置（该请求已终结，
+     * 不会再有新请求复用同一实例）。
+     * </p>
+     */
+    private boolean decodeFailureLogged;
+
     // ---- 单 part header 增量扫描状态（B2：防恶意超长 part header 耗尽内存） ----
     /** 当前请求的 part 边界分隔符（"--boundary"），null 表示无法解析/非 multipart。 */
     private byte[] partBoundaryDelim;
@@ -134,6 +143,7 @@ public class SupportMultipartResolver {
         this.partHeaderLen = 0;
         this.partHeaderScanDone = false;
         this.partHeaderCarry = EMPTY_CARRY;
+        this.decodeFailureLogged = false;
         this.partBoundaryDelim = parseBoundary(request);
         // Content-Length 提前 fail-fast：声明长度超限直接拒绝，不进入流式消费
         long declared = HttpUtil.getContentLength(request, -1L);
@@ -145,6 +155,18 @@ public class SupportMultipartResolver {
         this.decoder = new HttpPostRequestDecoder(factory, request);
     }
 
+    /**
+     * 消费一段请求体。
+     * <p>
+     * <b>所有权</b>：本方法既不释放 {@code content} 也不接管其生命周期。生产路径上入参就是 {@code SupportMultipartAggregator.decode()}
+     * 收到的入站消息，{@code MessageToMessageDecoder} 会在 {@code decode()} 返回后（正常或抛异常）统一 release；此处再 release 会让 refCnt 归零后再减一，抛
+     * {@code IllegalReferenceCountException}，把正常的拒绝流程变成管线尾部异常。非解码管线里的调用方需自行释放。
+     * </p>
+     * <p>
+     * <b>异常契约</b>：{@link TooLongFrameException} 表示整体超限（聚合层转 413），{@link DecoderException} 表示畸形报文或 part header 超限（转
+     * 400）；两者都已在内部 {@link #abort()}，调用方不必再清理。
+     * </p>
+     */
     public void consume(HttpContent content) {
         // 流式累计字节数（覆盖 chunked / 无 Content-Length 的请求），超限抛异常拒绝
         if (maxContentLength > 0) {
@@ -161,12 +183,9 @@ public class SupportMultipartResolver {
             try {
                 scanPartHeaders(content);
             } catch (DecoderException e) {
-                // 扫描超限：content 尚未交给 decoder，必须手动释放避免 direct ByteBuf 泄漏
-                try {
-                    content.content().release();
-                } catch (Exception ignored) {
-                    // 已尽力释放
-                }
+                // 不手动 release：入参由解码管线统一释放（见 consume 的 javadoc）。此处再 release 会让
+                // refCnt 归零后再减一，MessageToMessageDecoder 的 finally 抛 IllegalReferenceCountException，
+                // 400 虽已写出，但管线尾部每条被拒请求多一条异常栈。
                 abort();
                 throw e;
             }
@@ -177,15 +196,18 @@ public class SupportMultipartResolver {
         try {
             decoder.offer(content);
         } catch (Exception e) {
-            log.error(e.getMessage(), e);
-            // 解码异常：本段 HttpContent 的 ByteBuf 未被 decoder 接管，必须手动释放，否则池化
-            // direct ByteBuf 泄漏；同时销毁 decoder 释放其内部缓冲（undecodedChunk 等），并上抛终止
-            // 本次 multipart 解码，避免调用方在 decoder 已置空后继续 finish() 触发 NPE。
-            try {
-                content.content().release();
-            } catch (Exception ignored) {
-                // 已尽力释放
+            // 畸形报文属客户端错误路径（可被构造刷量）：主行只打 message+类型，且每个请求只打第一条
+            // （同一个畸形请求的每个 chunk 都会抛错）；完整栈仅在 debug 打开时输出，用于回溯 Netty 内部缺陷。
+            if (!decodeFailureLogged) {
+                decodeFailureLogged = true;
+                log.warn("multipart decode failed: {} ({})", e.getMessage(), e.getClass().getSimpleName());
+                if (log.isDebugEnabled()) {
+                    log.debug("multipart decode failure detail", e);
+                }
             }
+            // 不手动 release：入参由解码管线统一释放（见 consume 的 javadoc）。abort() 销毁 decoder
+            // 释放其内部缓冲（undecodedChunk 等），并上抛终止本次 multipart 解码，避免调用方在
+            // decoder 已置空后继续 finish() 触发 NPE。
             abort();
             // 抛 DecoderException（而非裸 RuntimeException）：Netty 解码链路可识别其为解码失败，
             // 由 SupportMultipartAggregator 捕获并转换为 HTTP 400 优雅关闭，而非裸异常关闭连接。

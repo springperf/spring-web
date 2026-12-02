@@ -60,10 +60,11 @@ public class SupportDispatcherHandler extends DispatcherHandler {
     }
 
     /**
-     * 将请求转发到指定路径，重新走映射和 dispatch，但不执行嵌套 filter 链（等价于 REQUEST 链内直达）。
+     * 将请求转发到指定路径，重新走映射和 dispatch，<b>不执行任何 filter 链</b>（含 REQUEST 过滤）。
      * <p>
      * 仅供「只做重映射、不参与派发语义」的调用方使用；Servlet 侧的 {@code RequestDispatcher#forward}、异步 {@code AsyncContext#dispatch}
-     * 一律走带派发类型的重载，否则 FORWARD / ASYNC 映射的 filter 会被跳过。
+     * 一律走带派发类型的重载，否则 FORWARD / ASYNC 映射的 filter 会被跳过。 注意这与「REQUEST 链内直达」不同：REQUEST 链是原始请求的
+     * filter，属于该请求本身，不能因一次内部重映射而跳过。
      * </p>
      */
     public void forward(WebServerHttpRequest req, WebServerHttpResponse resp, String forwardPath) {
