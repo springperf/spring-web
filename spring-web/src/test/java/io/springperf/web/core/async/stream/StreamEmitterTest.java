@@ -7,6 +7,12 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -288,6 +294,106 @@ class StreamEmitterTest {
 
         assertEquals(Arrays.asList("early"), captured);
         verify(streamSender, timeout(100)).complete(false, null);
+    }
+
+    /**
+     * F2 并发 TOCTOU 的确定性用例：线程 A 已通过无锁 complete 检查、卡在 encode() 尚未进入 synchronized； 线程 B 此时 complete()。修复前 A 仍会把数据塞进
+     * earlySendDataList，initialize() 在终止块之后补发。 用 earlyEncode 子类 + latch 钉住交错，不依赖随机调度（F1 的教训）。
+     */
+    @Test
+    void send_concurrentComplete_betweenCheckAndQueue_throwsAndDoesNotQueue() throws Exception {
+        CountDownLatch enteredEncode = new CountDownLatch(1);
+        CountDownLatch releaseEncode = new CountDownLatch(1);
+        StreamEmitter<Object> emitter = new StreamEmitter<Object>(true) {
+            @Override
+            public void encode(Object data, java.io.OutputStream out) throws IOException {
+                enteredEncode.countDown();
+                try {
+                    if (!releaseEncode.await(5, TimeUnit.SECONDS)) {
+                        throw new IOException("timeout waiting for release");
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException(e);
+                }
+            }
+
+            @Override
+            protected void extendResponse(ServerHttpResponse response) {
+            }
+        };
+
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            Future<Object> future = pool.submit(() -> {
+                emitter.send("late");
+                return null;
+            });
+            assertTrue(enteredEncode.await(5, TimeUnit.SECONDS), "线程 A 必须停在 encode 中");
+            emitter.complete(); // B 置 complete=true；此时 streamSender 仍为 null
+            releaseEncode.countDown();
+
+            ExecutionException ex = assertThrows(ExecutionException.class, () -> future.get(5, TimeUnit.SECONDS));
+            assertTrue(ex.getCause() instanceof IllegalStateException,
+                    "完成后的 send 必须抛 IllegalStateException，实际: " + ex.getCause());
+            assertTrue(emitter.earlySendDataList.isEmpty(), "完成后的 send 不得入队");
+
+            List<Object> captured = snapshotSendAll();
+            emitter.initialize(streamSender);
+            assertTrue(captured.isEmpty(), "initialize 不得补发已完成后的数据");
+            verify(streamSender).complete(false, null);
+        } finally {
+            releaseEncode.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    /**
+     * sender 已就绪时 send() 走无锁快路径直接返回，不进入 synchronized 块；此时另一线程 complete() 不应改变异常语义 —— 仍由 sender 自己的 completed
+     * 校验（IOException）决定。该用例锁住快路径 不被后续重构误挪到带 emitter.complete 检查的慢路径里。
+     */
+    @Test
+    void send_concurrentComplete_afterSenderReady_delegatesToSender() throws Exception {
+        CountDownLatch enteredEncode = new CountDownLatch(1);
+        CountDownLatch releaseEncode = new CountDownLatch(1);
+        StreamEmitter<Object> emitter = new StreamEmitter<Object>(true) {
+            @Override
+            public void encode(Object data, java.io.OutputStream out) throws IOException {
+                enteredEncode.countDown();
+                try {
+                    if (!releaseEncode.await(5, TimeUnit.SECONDS)) {
+                        throw new IOException("timeout waiting for release");
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException(e);
+                }
+            }
+
+            @Override
+            protected void extendResponse(ServerHttpResponse response) {
+            }
+        };
+        StreamSender readySender = mock(StreamSender.class);
+        emitter.initialize(readySender);
+
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            Future<Object> future = pool.submit(() -> {
+                emitter.send("late");
+                return null;
+            });
+            assertTrue(enteredEncode.await(5, TimeUnit.SECONDS), "线程 A 必须停在 encode 中");
+            emitter.complete(); // emitter 已置位，但 sender 的 IOException 语义应保持不变
+            releaseEncode.countDown();
+
+            assertDoesNotThrow(() -> future.get(5, TimeUnit.SECONDS));
+            // earlyEncode=true 时 sender 收到编码后的 byte[]；关键是证明 payload 交给了 sender
+            verify(readySender).send(any(byte[].class));
+        } finally {
+            releaseEncode.countDown();
+            pool.shutdownNow();
+        }
     }
 
     @Test

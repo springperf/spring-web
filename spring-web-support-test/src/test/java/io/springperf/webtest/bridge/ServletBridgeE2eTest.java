@@ -208,4 +208,18 @@ class ServletBridgeE2eTest extends BaseE2ETest {
             assertTrue(body.contains("\"file2\""));
         }
     }
+
+    @Test
+    void servletAsyncComplete_noFlush_stillCommitsWrittenBody() throws IOException {
+        // 原生 Servlet 异步：handler 写 body 后只 complete() 不 flush。
+        // 回归守护：complete() 必须让框架提交已写入的 body（含正确的 Content-Length），
+        // 否则客户端会读到空 body 或一直挂到读超时。
+        Request request = new Request.Builder().url(base() + "/servlet-bridge/async-complete-no-flush").build();
+        try (Response resp = CLIENT.newCall(request).execute()) {
+            String body = resp.body().string();
+            assertTrue(resp.isSuccessful(), "status=" + resp.code() + " body=" + body);
+            assertEquals("async-complete-body", body.trim(), "complete() 前写入的 body 必须提交到客户端");
+            assertEquals("19", resp.header("Content-Length"), "提交后必须带正确的 Content-Length");
+        }
+    }
 }
