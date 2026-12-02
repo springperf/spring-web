@@ -311,6 +311,32 @@ class SupportMultipartResolverTest {
     }
 
     @Test
+    void consume_decodeFailure_isLoggedOnlyOncePerRequest() throws Exception {
+        // 畸形报文可由客户端构造刷量：同一个请求的每个 chunk 都会让 decoder.offer() 抛错，
+        // 日志必须每个请求只留一条，否则日志量由客户端控制。
+        // spring-web 的测试路径没有 SLF4J 绑定，注解处理器生成的 log 字段也不是可替换的：唯一可见的
+        // 契约是把「是否已记录」落在实例状态上（resolver 按连接复用、每请求复位），这里直接验证该状态。
+        SupportMultipartResolver resolver = track(new SupportMultipartResolver(-1, -1));
+        resolver.start(newRequest(multipartBody(1)));
+        byte[] bad = "--BOUNDARY\r\n\r\nv\r\n".getBytes(StandardCharsets.UTF_8);
+
+        assertFalse(readDecodeFailureLogged(resolver), "新请求开始时应允许记录一次");
+        assertThrows(DecoderException.class,
+                () -> resolver.consume(new DefaultHttpContent(Unpooled.wrappedBuffer(bad))));
+        assertTrue(readDecodeFailureLogged(resolver), "首次解码失败后应置位，后续 chunk 不再重复打日志");
+
+        // 复用同一 resolver 处理新请求：状态必须复位，否则新请求的失败会被静默吞掉
+        resolver.start(newRequest(multipartBody(1)));
+        assertFalse(readDecodeFailureLogged(resolver), "start() 必须复位日志状态");
+    }
+
+    private static boolean readDecodeFailureLogged(SupportMultipartResolver resolver) throws Exception {
+        java.lang.reflect.Field field = SupportMultipartResolver.class.getDeclaredField("decodeFailureLogged");
+        field.setAccessible(true);
+        return field.getBoolean(resolver);
+    }
+
+    @Test
     void start_afterPreviousRequestReleased_neverTouchesTheStaleDecoder() {
         // 解析器按连接复用：上一请求走完并释放后，decoder 字段仍残留该（已销毁）实例。
         SupportMultipartResolver resolver = track(new SupportMultipartResolver(512, -1));

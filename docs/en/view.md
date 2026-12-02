@@ -134,6 +134,8 @@ For Post/Redirect/Get, declare a `RedirectAttributes` parameter: `addAttribute` 
 
 The framework's `org.springframework.web.servlet.support.RequestContextUtils` implements only three flash methods: `getInputFlashMap`, `getOutputFlashMap`, and `saveOutputFlashMap`. Native Spring MVC methods such as `getWebApplicationContext`, `getLocale`, and `getTimeZone` are not implemented; it is not a complete replacement and must not be mixed with spring-webmvc.
 
+> Flash concurrency is guarded by an in-JVM striped lock keyed by session id: when several instances share one session store (e.g. a shared `server.servlet.session.store-dir`), calls are not serialized across instances and the same flash may be consumed twice. For multi-instance deployments, use query parameters instead, or back flashes with a shared store of your own.
+
 ---
 
 ## 4. Template Examples
