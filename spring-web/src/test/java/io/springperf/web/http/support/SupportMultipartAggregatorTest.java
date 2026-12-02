@@ -216,6 +216,53 @@ class SupportMultipartAggregatorTest {
         channel.finishAndReleaseAll();
     }
 
+    @Test
+    void multipartRequest_partHeaderLimitWithRealResolver_doesNotDoubleRelease() {
+        // 回归守护：真实 resolver 在 part header 超限时不得手动 release content —— 入参由解码管线统一释放，
+        // 重复释放会让 MessageToMessageDecoder 的 finally 抛 IllegalReferenceCountException（400 本身已写出，
+        // 但每个被拒请求都会在管线尾部多一条异常栈，E2E 只断言状态码，抓不到）。上面的 decodeFailure 用例
+        // 用覆写 consume() 绕过了手动 release，无法覆盖此处，故必须用真实 resolver 走完整管线。
+        SupportMultipartResolver resolver = new SupportMultipartResolver(1024 * 1024, -1, 5);
+        SupportMultipartAggregator aggregator = new SupportMultipartAggregator(1024 * 1024, resolver);
+        EmbeddedChannel channel = new EmbeddedChannel(aggregator);
+
+        channel.writeInbound(multipartHead());
+        channel.writeInbound(new DefaultHttpContent(Unpooled.copiedBuffer(multipartBody(), StandardCharsets.UTF_8)));
+
+        Object out = channel.readOutbound();
+        assertTrue(out instanceof FullHttpResponse,
+                "part header 超限应回写 400，实际: " + (out == null ? "null" : out.getClass().getName()));
+        assertEquals(HttpResponseStatus.BAD_REQUEST, ((FullHttpResponse) out).status());
+        ((FullHttpResponse) out).release();
+        // 关键断言：管线中不得出现引用计数异常
+        channel.checkException();
+        channel.finishAndReleaseAll();
+    }
+
+    @Test
+    void multipartRequest_decoderOfferFailureWithRealResolver_doesNotDoubleRelease() {
+        // 回归守护（decoder.offer 失败路径）：part 缺 name 时 Netty 内部抛 NPE，resolver 包装成 DecoderException
+        // 后 abort()。这里曾同样手动 release 入参，症状与 part header 超限一致：400 已写出，但 finally 再减
+        // 一次 refCnt，管线尾部抛 IllegalReferenceCountException。覆写 consume() 的用例覆盖不到这条路径。
+        SupportMultipartResolver resolver = new SupportMultipartResolver(1024 * 1024, -1, 8192);
+        SupportMultipartAggregator aggregator = new SupportMultipartAggregator(1024 * 1024, resolver);
+        EmbeddedChannel channel = new EmbeddedChannel(aggregator);
+
+        channel.writeInbound(multipartHead());
+        // 声明 boundary=boundary，但首个 part 没有 name 属性 → HttpPostMultipartRequestDecoder 内部 NPE
+        channel.writeInbound(
+                new DefaultLastHttpContent(Unpooled.copiedBuffer("--boundary\r\n\r\nv\r\n", StandardCharsets.UTF_8)));
+
+        Object out = channel.readOutbound();
+        assertTrue(out instanceof FullHttpResponse,
+                "畸形 part 应回写 400，实际: " + (out == null ? "null" : out.getClass().getName()));
+        assertEquals(HttpResponseStatus.BAD_REQUEST, ((FullHttpResponse) out).status());
+        ((FullHttpResponse) out).release();
+        // 关键断言：解码失败路径同样不得留下引用计数异常
+        channel.checkException();
+        channel.finishAndReleaseAll();
+    }
+
     /* ==================== 异常路径补充：请求头解码失败 / finish 失败 / 连接关闭 ==================== */
 
     @Test

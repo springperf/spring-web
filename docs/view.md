@@ -152,6 +152,8 @@ Post/Redirect/Get 用 `RedirectAttributes` 声明参数：`addAttribute` 的普�
 
 框架提供的 `org.springframework.web.servlet.support.RequestContextUtils` 仅实现 `getInputFlashMap`、`getOutputFlashMap`、`saveOutputFlashMap` 三个 flash 方法；原生 Spring MVC 的 `getWebApplicationContext`、`getLocale`、`getTimeZone` 等未实现，不能作为完整替代，也不要与 spring-webmvc 混用。
 
+> flash 的并发保护是 JVM 内的 session 分片锁：多个实例共享同一会话存储（如共享 `server.servlet.session.store-dir`）时，实例间不串行，同一条 flash 可能被两个实例重复消费。需要跨实例部署时，请改用 query 参数，或由应用层自建共享的 flash 存储。
+
 ---
 
 ## 四、模板示例
