@@ -215,6 +215,21 @@ class BaseWebServerHttpRequestTest {
     }
 
     @Test
+    void attributes_typedKeyBeyondFastArray_nullRemovesInsteadOfThrowing() {
+        // 回归：非 fast 槽位走 ConcurrentHashMap，setAttribute(key, null) 直接 put 会抛 NPE。
+        // 嵌套派发与异步重放都用 null 表达「清掉快照」，不允许在这里炸。
+        TestRequest req = new TestRequest(webContext, "/test", "/test", new HttpHeaders(), null);
+        RequestAttribute<String> key = new RequestAttribute<>(RequestAttribute.getMaxSize() + 100, String.class);
+        req.setAttribute(key, "beyond");
+
+        assertDoesNotThrow(() -> req.setAttribute(key, null));
+        assertNull(req.getAttribute(key));
+        assertEquals(0, req.getAttributes().size(), "null 必须等价于移除，不能在 map 里留 null 值");
+
+        assertDoesNotThrow(() -> req.setAttribute(key, null));
+    }
+
+    @Test
     void filterIndex_increments() {
         TestRequest req = new TestRequest(webContext, "/test", "/test", new HttpHeaders(), null);
         assertEquals(0, req.getFilterIndexAndIncrement());

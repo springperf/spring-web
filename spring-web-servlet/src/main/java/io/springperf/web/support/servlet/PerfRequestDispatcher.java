@@ -47,36 +47,61 @@ public class PerfRequestDispatcher implements RequestDispatcher {
             throw new IllegalStateException("Cannot forward: response already committed");
         }
 
-        // Save forward attributes in request context（捕获「forward 前」的原始请求路径组件，符合 Servlet 规范）
-        requestContext.setAttribute(RequestDispatcher.FORWARD_REQUEST_URI, webRequest.getUriStr());
-        requestContext.setAttribute(RequestDispatcher.FORWARD_CONTEXT_PATH, webContext.getContextPath());
-        // 修正 2-20：原 SERVLET_PATH/PATH_INFO 颠倒。forward 属性应记录原始 servletPath/pathInfo；
-        // 本框架 getServletPath()=getPath()，pathInfo 恒为 ""。
-        requestContext.setAttribute(RequestDispatcher.FORWARD_SERVLET_PATH, webRequest.getPath());
-        requestContext.setAttribute(RequestDispatcher.FORWARD_PATH_INFO, "");
-        // 修正 2-20：FORWARD_QUERY_STRING 记录「原始请求」的纯查询串，不含 path、不含前导 '?'
-        requestContext.setAttribute(RequestDispatcher.FORWARD_QUERY_STRING, queryStringOf(webRequest));
-        // FORWARD_MAPPING 描述「原始请求」的映射（Servlet 4.0+，值为 HttpServletMapping 而非 String）；
-        // 本框架 getServletPath() = getPath()、按路径精确派发，故用原始请求路径构造 EXACT 映射。
-        requestContext.setAttribute(RequestDispatcher.FORWARD_MAPPING, pathMapping(webRequest.getPath()));
-
-        // Set dispatcher type to FORWARD；Filter 可能用 HttpServletRequestWrapper 包过 request，
-        // 必须落到底层 PerfHttpServletRequest，否则目标 handler 的 getDispatcherType() 仍是 REQUEST。
-        PerfHttpServletRequest perfRequest = resolvePerfRequest(request, webRequest);
-        if (perfRequest != null) {
-            perfRequest.setDispatcherType(DispatcherType.FORWARD);
-        }
-        // 修正 2-19：forward 仅应重置 buffer（丢弃未提交 body），【不应】清空已写响应头、【不应】强制状态 200。
-        // 原实现 getHeaders().clear() + setStatusCode(OK) 违反规范：转发链路会丢失已写入的响应头并被强制 200。
-        webResponse.resetBuffer();
-
+        // 校验前移：与 include 对称，校验失败时不得留下 FORWARD_* 属性
         DispatcherHandler dispatcher = webContext.getDispatcherHandler();
         if (!(dispatcher instanceof SupportDispatcherHandler)) {
             throw new ServletException("DispatcherHandler is not a SupportDispatcherHandler");
         }
-        // 派发类型显式传入：本方法就是 FORWARD 的发起方，无需再借请求属性中转
-        ((SupportDispatcherHandler) dispatcher).forward(webRequest, webResponse, path,
-                io.springperf.web.core.filter.DispatcherType.FORWARD);
+
+        // 保存 FORWARD_* 旧值：嵌套 forward（/a→/b→/c）返回后必须恢复外层值，而不是停在最内层目标。
+        String oldRequestUri = (String) requestContext.getAttribute(RequestDispatcher.FORWARD_REQUEST_URI);
+        String oldContextPath = (String) requestContext.getAttribute(RequestDispatcher.FORWARD_CONTEXT_PATH);
+        String oldServletPath = (String) requestContext.getAttribute(RequestDispatcher.FORWARD_SERVLET_PATH);
+        String oldPathInfo = (String) requestContext.getAttribute(RequestDispatcher.FORWARD_PATH_INFO);
+        String oldQueryString = (String) requestContext.getAttribute(RequestDispatcher.FORWARD_QUERY_STRING);
+        Object oldMapping = requestContext.getAttribute(RequestDispatcher.FORWARD_MAPPING);
+
+        // 同样穿透 Filter 包装：底层 PerfHttpServletRequest 才是 getDispatcherType() 的值来源。
+        PerfHttpServletRequest perfRequest = resolvePerfRequest(request, webRequest);
+        DispatcherType originalDispatcherType = perfRequest != null ? perfRequest.getDispatcherType() : null;
+        try {
+            // Save forward attributes in request context（捕获「forward 前」的原始请求路径组件，符合 Servlet 规范）
+            requestContext.setAttribute(RequestDispatcher.FORWARD_REQUEST_URI, webRequest.getUriStr());
+            requestContext.setAttribute(RequestDispatcher.FORWARD_CONTEXT_PATH, webContext.getContextPath());
+            // 修正 2-20：原 SERVLET_PATH/PATH_INFO 颠倒。forward 属性应记录原始 servletPath/pathInfo；
+            // 本框架 getServletPath()=getPath()，pathInfo 恒为 ""。
+            requestContext.setAttribute(RequestDispatcher.FORWARD_SERVLET_PATH, webRequest.getPath());
+            requestContext.setAttribute(RequestDispatcher.FORWARD_PATH_INFO, "");
+            // 修正 2-20：FORWARD_QUERY_STRING 记录「原始请求」的纯查询串，不含 path、不含前导 '?'
+            requestContext.setAttribute(RequestDispatcher.FORWARD_QUERY_STRING, queryStringOf(webRequest));
+            // FORWARD_MAPPING 描述「原始请求」的映射（Servlet 4.0+，值为 HttpServletMapping 而非 String）；
+            // 本框架 getServletPath() = getPath()、按路径精确派发，故用原始请求路径构造 EXACT 映射。
+            requestContext.setAttribute(RequestDispatcher.FORWARD_MAPPING, pathMapping(webRequest.getPath()));
+
+            // Set dispatcher type to FORWARD；Filter 可能用 HttpServletRequestWrapper 包过 request，
+            // 必须落到底层 PerfHttpServletRequest，否则目标 handler 的 getDispatcherType() 仍是 REQUEST。
+            if (perfRequest != null) {
+                perfRequest.setDispatcherType(DispatcherType.FORWARD);
+            }
+            // 修正 2-19：forward 仅应重置 buffer（丢弃未提交 body），【不应】清空已写响应头、【不应】强制状态 200。
+            // 原实现 getHeaders().clear() + setStatusCode(OK) 违反规范：转发链路会丢失已写入的响应头并被强制 200。
+            webResponse.resetBuffer();
+
+            // 派发类型显式传入：本方法就是 FORWARD 的发起方，无需再借请求属性中转
+            ((SupportDispatcherHandler) dispatcher).forward(webRequest, webResponse, path,
+                    io.springperf.web.core.filter.DispatcherType.FORWARD);
+        } finally {
+            // 回填旧值：null 等价于移除（RequestContext.setAttribute(name, null)）
+            requestContext.setAttribute(RequestDispatcher.FORWARD_REQUEST_URI, oldRequestUri);
+            requestContext.setAttribute(RequestDispatcher.FORWARD_CONTEXT_PATH, oldContextPath);
+            requestContext.setAttribute(RequestDispatcher.FORWARD_SERVLET_PATH, oldServletPath);
+            requestContext.setAttribute(RequestDispatcher.FORWARD_PATH_INFO, oldPathInfo);
+            requestContext.setAttribute(RequestDispatcher.FORWARD_QUERY_STRING, oldQueryString);
+            requestContext.setAttribute(RequestDispatcher.FORWARD_MAPPING, oldMapping);
+            if (perfRequest != null) {
+                perfRequest.setDispatcherType(originalDispatcherType);
+            }
+        }
     }
 
     @Override
@@ -103,10 +128,11 @@ public class PerfRequestDispatcher implements RequestDispatcher {
         // 同样穿透 Filter 包装：底层 PerfHttpServletRequest 才是 getDispatcherType() 的值来源。
         PerfHttpServletRequest perfRequest = resolvePerfRequest(request, webRequest);
         DispatcherType originalDispatcherType = perfRequest != null ? perfRequest.getDispatcherType() : null;
-        if (perfRequest != null) {
-            perfRequest.setDispatcherType(DispatcherType.INCLUDE);
-        }
         try {
+            // 切换放 try 内：与 forward 对称，切换之后再抛异常也由 finally 统一回填
+            if (perfRequest != null) {
+                perfRequest.setDispatcherType(DispatcherType.INCLUDE);
+            }
             setIncludeAttributes(requestContext, webRequest, webContext.getContextPath());
             // 派发类型显式传入（INCLUDE），不再借请求属性中转
             ((SupportDispatcherHandler) dispatcher).include(webRequest, webResponse, path,

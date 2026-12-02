@@ -170,6 +170,30 @@ class InterceptorRegistryTest {
     // ---- preHandle ----
 
     @Test
+    void swapInterceptors_returnsPreviousAndClearsWhenNull() {
+        when(request.getRequestContext()).thenReturn(requestContext);
+        List<HandlerInterceptor> outer = List.of(mock(HandlerInterceptor.class));
+        when(requestContext.getAttribute(InterceptorRegistry.INTERCEPTORS_ATTRIBUTE)).thenReturn(outer);
+
+        // 嵌套派发：换入 null 表示「丢掉缓存，下次按当前 mapping 重新解析」
+        assertSame(outer, registry.swapInterceptors(request, null));
+        verify(requestContext).setAttribute(InterceptorRegistry.INTERCEPTORS_ATTRIBUTE, null);
+
+        // 还原：把外层列表换回去
+        registry.swapInterceptors(request, outer);
+        verify(requestContext).setAttribute(InterceptorRegistry.INTERCEPTORS_ATTRIBUTE, outer);
+    }
+
+    @Test
+    void currentInterceptors_doesNotResolve() {
+        when(request.getRequestContext()).thenReturn(requestContext);
+        when(requestContext.getAttribute(InterceptorRegistry.INTERCEPTORS_ATTRIBUTE)).thenReturn(null);
+
+        assertNull(registry.currentInterceptors(request), "只读读取，不得触发解析与回写");
+        verify(requestContext, never()).setAttribute(any(RequestAttribute.class), any());
+    }
+
+    @Test
     void preHandle_noInterceptors_returnsTrue() throws Exception {
         when(request.getRequestContext()).thenReturn(requestContext);
         when(requestContext.getAttribute(InterceptorRegistry.INTERCEPTORS_ATTRIBUTE)).thenReturn(null);

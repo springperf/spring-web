@@ -2,7 +2,9 @@ package io.springperf.web.support;
 
 import io.springperf.web.core.DispatcherHandler;
 import io.springperf.web.core.filter.DispatcherType;
+import io.springperf.web.core.interceptor.HandlerInterceptor;
 import io.springperf.web.core.mapping.MappingResult;
+import io.springperf.web.core.mapping.PathMappingContext;
 import io.springperf.web.http.WebServerHttpRequest;
 import io.springperf.web.http.WebServerHttpResponse;
 import io.springperf.web.http.WebServerHttpResponseWrapper;
@@ -23,6 +25,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 
 import java.io.IOException;
+import java.util.List;
 
 public class SupportDispatcherHandler extends DispatcherHandler {
 
@@ -76,28 +79,7 @@ public class SupportDispatcherHandler extends DispatcherHandler {
      */
     public void forward(WebServerHttpRequest req, WebServerHttpResponse resp, String forwardPath,
             DispatcherType dispatchType) {
-        ForwardWebServerHttpRequest wrappedReq = new ForwardWebServerHttpRequest(req, forwardPath);
-        // mapping() 内部会写入 MappingResult，必须在其之前保存外层值，否则 finally 会把目标映射留在外层请求上
-        MappingResult previousResult = MappingResult.get(req);
-        MappingResult newResult = mappingRegistry.mapping(wrappedReq);
-        MappingResult.set(wrappedReq, newResult);
-        LocaleContext savedLocale = LocaleContextHolder.getLocaleContext();
-        ServletRequestAttributes savedRequest = (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
-        try {
-            dispatchThroughFilters(wrappedReq, resp, newResult, dispatchType);
-        } finally {
-            MappingResult.set(wrappedReq, previousResult);
-            if (savedLocale != null) {
-                LocaleContextHolder.setLocaleContext(savedLocale, this.threadContextInheritable);
-            } else {
-                LocaleContextHolder.resetLocaleContext();
-            }
-            if (savedRequest != null) {
-                RequestContextHolder.setRequestAttributes(savedRequest, this.threadContextInheritable);
-            } else {
-                RequestContextHolder.resetRequestAttributes();
-            }
-        }
+        dispatchNested(req, resp, forwardPath, dispatchType, false);
     }
 
     /**
@@ -116,18 +98,49 @@ public class SupportDispatcherHandler extends DispatcherHandler {
      */
     public void include(WebServerHttpRequest req, WebServerHttpResponse resp, String includePath,
             DispatcherType dispatchType) {
-        ForwardWebServerHttpRequest wrappedReq = new ForwardWebServerHttpRequest(req, includePath);
-        // 同 forward：先保存外层映射，再做目标映射，避免嵌套派发污染外层请求
+        dispatchNested(req, resp, includePath, dispatchType, true);
+    }
+
+    /**
+     * 嵌套派发的公共骨架：换映射 → 清空拦截器缓存 → 派发 → 在 finally 里逐项还原。
+     * <p>
+     * 需要成对保存/还原的请求级状态共四类，漏一项就会把内层目标「泄漏」给外层：
+     * </p>
+     * <ul>
+     * <li>{@link MappingResult}：外层 handler 的映射（含 {@code PathMappingContext} 派生的一切）；</li>
+     * <li>405 / 预检候选数组（{@link PathMappingContext#getMatchPathMappingContexts}）：目标路径的 router 会覆写它；</li>
+     * <li>拦截器列表缓存：{@code wrappedReq} 委托同一个 request context，不清空则内层复用外层的列表；</li>
+     * <li>{@link LocaleContextHolder} / {@link RequestContextHolder}：内层会重设 ThreadLocal。</li>
+     * </ul>
+     * <p>
+     * 异步是唯一例外：内层派发若在交棒前 {@code startAsync()}，异步重放晚于本方法的 finally 执行，靠 {@code PerfAsyncWebRequest#captureDispatchState} 在
+     * {@code doHandle} 里另存快照，与此处的还原互不干扰。
+     * </p>
+     *
+     * @param include
+     *            {@code true} 走 include 语义（响应包装成「阻止 flush」）
+     */
+    private void dispatchNested(WebServerHttpRequest req, WebServerHttpResponse resp, String path,
+            DispatcherType dispatchType, boolean include) {
+        ForwardWebServerHttpRequest wrappedReq = new ForwardWebServerHttpRequest(req, path);
+        // mapping() 内部会写入 MappingResult，必须在其之前保存外层值，否则 finally 会把目标映射留在外层请求上
         MappingResult previousResult = MappingResult.get(req);
+        PathMappingContext[] previousPathMatched = PathMappingContext.getMatchPathMappingContexts(req);
         MappingResult newResult = mappingRegistry.mapping(wrappedReq);
         MappingResult.set(wrappedReq, newResult);
-        IncludeResponseWrapper includeResp = new IncludeResponseWrapper(resp);
+        WebServerHttpResponse targetResp = include ? new IncludeResponseWrapper(resp) : resp;
         LocaleContext savedLocale = LocaleContextHolder.getLocaleContext();
         ServletRequestAttributes savedRequest = (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
+        // 拦截器列表按 request context 缓存，而 wrappedReq 委托同一 context：不清缓存会让内层
+        // preHandle/postHandle/afterCompletion 复用外层的列表，目标 handler 的拦截器永远不执行。
+        // 换成 null 表示「按新 MappingResult 重新解析」；返回后换回外层列表，供外层 postHandle/afterCompletion 使用。
+        List<HandlerInterceptor> previousInterceptors = interceptorRegistry.swapInterceptors(req, null);
         try {
-            dispatchThroughFilters(wrappedReq, includeResp, newResult, dispatchType);
+            dispatchThroughFilters(wrappedReq, targetResp, newResult, dispatchType);
         } finally {
             MappingResult.set(wrappedReq, previousResult);
+            PathMappingContext.setMatchPathMappingContexts(wrappedReq, previousPathMatched);
+            interceptorRegistry.swapInterceptors(req, previousInterceptors);
             if (savedLocale != null) {
                 LocaleContextHolder.setLocaleContext(savedLocale, this.threadContextInheritable);
             } else {
