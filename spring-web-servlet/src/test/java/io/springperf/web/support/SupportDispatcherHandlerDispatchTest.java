@@ -7,6 +7,7 @@ import io.springperf.web.core.cors.CorsRegistry;
 import io.springperf.web.core.exception.ExceptionRegistry;
 import io.springperf.web.core.filter.DispatcherType;
 import io.springperf.web.core.filter.WebFilterRegistry;
+import io.springperf.web.core.interceptor.HandlerInterceptor;
 import io.springperf.web.core.interceptor.InterceptorRegistry;
 import io.springperf.web.core.mapping.MappingRegistry;
 import io.springperf.web.core.mapping.MappingResult;
@@ -306,5 +307,99 @@ class SupportDispatcherHandlerDispatchTest {
 
         assertSame(pReq, attrs.getRequest());
         assertSame(pResp, attrs.getResponse());
+    }
+
+    // ==================== 嵌套派发：真实拦截器链 / 405 候选数组 ====================
+
+    /** 按属性实例索引的真实属性表（MappingResult、拦截器缓存、405 候选数组都走这里）。 */
+    private Map<RequestAttribute<?>, Object> bindAttributes() {
+        Map<RequestAttribute<?>, Object> attributes = new HashMap<>();
+        lenient().when(requestContext.getAttribute(any(RequestAttribute.class)))
+                .thenAnswer(inv -> attributes.get(inv.getArgument(0)));
+        lenient().doAnswer(inv -> {
+            attributes.put(inv.getArgument(0), inv.getArgument(1));
+            return null;
+        }).when(requestContext).setAttribute(any(RequestAttribute.class), any());
+        return attributes;
+    }
+
+    /** 计数拦截器：断言「谁被调用、调用几次」，比断言缓存里存了什么更接近真实行为。 */
+    private static final class CountingInterceptor implements HandlerInterceptor {
+        private int preHandle;
+        private int postHandle;
+        private int afterCompletion;
+
+        @Override
+        public boolean preHandle(WebServerHttpRequest request, WebServerHttpResponse response, Object handler) {
+            preHandle++;
+            return true;
+        }
+
+        @Override
+        public void postHandle(WebServerHttpRequest request, WebServerHttpResponse response, Object handler,
+                Object result) {
+            postHandle++;
+        }
+
+        @Override
+        public void afterCompletion(WebServerHttpRequest request, WebServerHttpResponse response, Object handler,
+                Throwable ex) {
+            afterCompletion++;
+        }
+    }
+
+    @Test
+    void forward_realRegistry_runsTargetInterceptorsAndDoesNotReplayOuterOnes() throws Throwable {
+        resetThreadLocals();
+        bindAttributes();
+        CountingInterceptor outer = new CountingInterceptor();
+        CountingInterceptor target = new CountingInterceptor();
+        InterceptorRegistry realRegistry = new InterceptorRegistry();
+        org.springframework.test.util.ReflectionTestUtils.setField(handler, "interceptorRegistry", realRegistry);
+        // 外层派发已解析过自己的列表
+        realRegistry.swapInterceptors(req, java.util.Collections.singletonList(outer));
+
+        MappingResult matched = MappingResult.matched(pathContext);
+        when(pathContext.getCachedInterceptors()).thenReturn(java.util.Collections.singletonList(target));
+        when(pathContext.getPathRule()).thenReturn("/target");
+        when(pathContext.invoke(any(), any(), any())).thenReturn("ok");
+        when(corsRegistry.corsHandle(any(), any())).thenReturn(false);
+        when(argumentResolverRegistry.resolveArguments(any(), any(), any())).thenReturn(new Object[0]);
+        doAnswer(inv -> {
+            MappingResult.set((WebServerHttpRequest) inv.getArgument(0), matched);
+            return matched;
+        }).when(mappingRegistry).mapping(any());
+
+        handler.forward(req, resp, "/target");
+
+        assertEquals(1, target.preHandle, "内层必须执行目标 handler 的拦截器");
+        assertEquals(1, target.postHandle, "目标拦截器的 postHandle 必须在内层派发时执行");
+        assertEquals(1, target.afterCompletion, "目标拦截器的 afterCompletion 必须在内层派发时执行");
+        assertEquals(0, outer.preHandle, "外层列表不得在内层重放");
+        assertEquals(0, outer.postHandle);
+        assertEquals(0, outer.afterCompletion);
+        assertEquals(java.util.Collections.singletonList(outer), realRegistry.currentInterceptors(req),
+                "返回后必须把外层列表换回去，供外层 postHandle/afterCompletion 使用");
+    }
+
+    @Test
+    void forward_restoresOuterPathMatchedContexts() throws Throwable {
+        resetThreadLocals();
+        bindAttributes();
+        PathMappingContext[] outerMatched = { mock(PathMappingContext.class) };
+        PathMappingContext[] innerMatched = { mock(PathMappingContext.class) };
+        PathMappingContext.setMatchPathMappingContexts(req, outerMatched);
+        MappingResult matched = MappingResult.matched(pathContext);
+        doAnswer(inv -> {
+            // 真实 MappingRegistry 的 router 会把目标路径的候选数组写到请求上
+            PathMappingContext.setMatchPathMappingContexts(inv.getArgument(0), innerMatched);
+            MappingResult.set((WebServerHttpRequest) inv.getArgument(0), matched);
+            return matched;
+        }).when(mappingRegistry).mapping(any());
+
+        handler.forward(req, resp, "/target", DispatcherType.FORWARD);
+
+        assertSame(outerMatched, PathMappingContext.getMatchPathMappingContexts(req),
+                "内层 router 覆写的 405/预检候选数组必须还原成外层的");
     }
 }

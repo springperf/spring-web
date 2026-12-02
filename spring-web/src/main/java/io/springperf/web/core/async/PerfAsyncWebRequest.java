@@ -1,7 +1,10 @@
 package io.springperf.web.core.async;
 
+import java.util.List;
 import io.springperf.web.context.WebContext;
 import io.springperf.web.core.DispatcherHandler;
+import io.springperf.web.core.interceptor.HandlerInterceptor;
+import io.springperf.web.core.mapping.MappingResult;
 import io.springperf.web.core.metrics.NoOpWebMetrics;
 import io.springperf.web.core.metrics.WebMetrics;
 import io.springperf.web.http.WebServerHttpRequest;
@@ -93,6 +96,17 @@ public class PerfAsyncWebRequest extends PerfNativeWebRequest implements AsyncWe
      */
     private long metricsStartNanos;
     private boolean metricsStartRecorded;
+
+    /**
+     * 交棒给异步的那次派发所使用的 mapping 与拦截器列表（见 {@link #captureDispatchState(MappingResult, List)}）。
+     * <p>
+     * 异步重放发生在嵌套派发（forward / include）return <b>之后</b>：那时请求级状态已被外层还原，重放若重新读请求属性， 目标 handler 的映射与拦截器已经丢了——返回值会按外层 handler
+     * 解析，目标拦截器收不到 afterCompletion。故在交棒时快照， 重放时套用、结束后还原。字段 volatile：写入方是启动异步的业务线程，读取方是异步派发线程。
+     * </p>
+     */
+    private volatile MappingResult dispatchMapping;
+    private volatile List<HandlerInterceptor> dispatchInterceptors;
+    private volatile boolean dispatchStateCaptured;
 
     // 以下回调字段统一 volatile：写入方是业务线程（注册钩子 / 启动异步），读取方是 EventLoop
     // （写回调、超时任务、断连回调）。二者之间没有同步点，普通字段会让 EventLoop 侧读到 null
@@ -270,6 +284,35 @@ public class PerfAsyncWebRequest extends PerfNativeWebRequest implements AsyncWe
 
     public long getMetricsStartNanos() {
         return this.metricsStartNanos;
+    }
+
+    /**
+     * 交棒给异步时快照「本次派发实际使用的 mapping 与拦截器列表」。两个参数均允许 {@code null}，语义为「该项不覆盖」。
+     *
+     * @param mapping
+     *            本次派发命中的映射
+     * @param interceptors
+     *            本次派发 preHandle 解析出的拦截器列表
+     */
+    public void captureDispatchState(MappingResult mapping, List<HandlerInterceptor> interceptors) {
+        this.dispatchMapping = mapping;
+        this.dispatchInterceptors = interceptors;
+        this.dispatchStateCaptured = true;
+    }
+
+    /** 是否做过派发状态快照（未交棒、或异步由 filter 直接启动时可能没有）。 */
+    public boolean hasDispatchState() {
+        return this.dispatchStateCaptured;
+    }
+
+    /** 快照的映射；{@code null} 表示异步重放沿用请求上当前的映射。 */
+    public MappingResult getDispatchMapping() {
+        return this.dispatchMapping;
+    }
+
+    /** 快照的拦截器列表；{@code null} 表示异步重放按当前映射重新解析。 */
+    public List<HandlerInterceptor> getDispatchInterceptors() {
+        return this.dispatchInterceptors;
     }
 
     @Override

@@ -100,6 +100,35 @@ class PerfRequestDispatcherTest {
             RequestDispatcher.INCLUDE_MAPPING,
     };
 
+    private static final String[] FORWARD_ATTRIBUTE_NAMES = { RequestDispatcher.FORWARD_REQUEST_URI,
+            RequestDispatcher.FORWARD_CONTEXT_PATH, RequestDispatcher.FORWARD_SERVLET_PATH,
+            RequestDispatcher.FORWARD_PATH_INFO, RequestDispatcher.FORWARD_QUERY_STRING,
+            RequestDispatcher.FORWARD_MAPPING, };
+
+    /** 取 forward 执行期间目标可见的 FORWARD_* 快照（属性在返回后即恢复，必须在此期间取样）。 */
+    private Map<String, Object> captureForwardAttributesDuringDispatch() throws Exception {
+        Map<String, Object> snapshot = new HashMap<>();
+        doAnswer(inv -> {
+            assertEquals(DispatcherType.FORWARD, servletRequest.getDispatcherType(),
+                    "forward 执行期间 dispatcherType 必须为 FORWARD");
+            for (String name : FORWARD_ATTRIBUTE_NAMES) {
+                Object value = attributes.get(name);
+                if (value != null) {
+                    snapshot.put(name, value);
+                }
+            }
+            return null;
+        }).when(dispatcherHandler).forward(any(), any(), any(),
+                eq(io.springperf.web.core.filter.DispatcherType.FORWARD));
+        return snapshot;
+    }
+
+    private void assertNoForwardAttributesLeaked() {
+        for (String name : FORWARD_ATTRIBUTE_NAMES) {
+            assertFalse(attributes.containsKey(name), "forward 返回后不得残留属性: " + name);
+        }
+    }
+
     private void assertNoIncludeAttributesLeaked() {
         for (String name : INCLUDE_ATTRIBUTE_NAMES) {
             assertFalse(attributes.containsKey(name), "include 返回后不得残留属性: " + name);
@@ -109,22 +138,73 @@ class PerfRequestDispatcherTest {
     @Test
     void forward_setsDispatcherTypeAndAttributes() throws Exception {
         when(webResponse.isCommitted()).thenReturn(false);
+        Map<String, Object> snapshot = captureForwardAttributesDuringDispatch();
 
         dispatcher.forward(servletRequest, servletResponse);
 
-        assertEquals(DispatcherType.FORWARD, servletRequest.getDispatcherType());
-        verify(requestContext).setAttribute(RequestDispatcher.FORWARD_REQUEST_URI, "/original");
-        verify(requestContext).setAttribute(RequestDispatcher.FORWARD_CONTEXT_PATH, "/api");
+        // 执行期间可见、返回后恢复：属性不能只靠返回后断言（假绿防御）
+        assertEquals("/original", snapshot.get(RequestDispatcher.FORWARD_REQUEST_URI));
+        assertEquals("/api", snapshot.get(RequestDispatcher.FORWARD_CONTEXT_PATH));
         // 2-20：FORWARD 属性应捕获原始 servletPath/pathInfo（不得颠倒），query 不带 '?'
-        verify(requestContext).setAttribute(RequestDispatcher.FORWARD_SERVLET_PATH, "/original");
-        verify(requestContext).setAttribute(RequestDispatcher.FORWARD_PATH_INFO, "");
-        verify(requestContext).setAttribute(RequestDispatcher.FORWARD_QUERY_STRING, "page=1");
+        assertEquals("/original", snapshot.get(RequestDispatcher.FORWARD_SERVLET_PATH));
+        assertEquals("", snapshot.get(RequestDispatcher.FORWARD_PATH_INFO));
+        assertEquals("page=1", snapshot.get(RequestDispatcher.FORWARD_QUERY_STRING));
+        assertEquals(DispatcherType.REQUEST, servletRequest.getDispatcherType(), "返回后应恢复 REQUEST");
+        assertNoForwardAttributesLeaked();
         // 2-19：forward 仅重置 buffer，【不应】清空已写响应头、【不应】强制状态 200
         verify(webResponse).resetBuffer();
         verify(webResponse, never()).setStatusCode(org.springframework.http.HttpStatus.OK);
         verify(headers, never()).clear();
         verify(dispatcherHandler).forward(eq(webRequest), eq(webResponse), eq("/target"),
                 eq(io.springperf.web.core.filter.DispatcherType.FORWARD));
+    }
+
+    @Test
+    void forward_nested_restoresOuterDispatcherTypeAndAttributes() throws Exception {
+        when(webResponse.isCommitted()).thenReturn(false);
+        servletRequest.setDispatcherType(DispatcherType.FORWARD);
+        HttpServletMapping outerMapping = mock(HttpServletMapping.class);
+        attributes.put(RequestDispatcher.FORWARD_REQUEST_URI, "/outer/uri");
+        attributes.put(RequestDispatcher.FORWARD_MAPPING, outerMapping);
+        attributes.put(RequestDispatcher.FORWARD_QUERY_STRING, "outer=1");
+
+        Map<String, Object> snapshot = captureForwardAttributesDuringDispatch();
+        dispatcher.forward(servletRequest, servletResponse);
+
+        assertEquals("/original", snapshot.get(RequestDispatcher.FORWARD_REQUEST_URI), "内层覆盖外层值");
+        assertEquals("page=1", snapshot.get(RequestDispatcher.FORWARD_QUERY_STRING));
+        assertEquals("/outer/uri", attributes.get(RequestDispatcher.FORWARD_REQUEST_URI), "返回后必须恢复外层值");
+        assertSame(outerMapping, attributes.get(RequestDispatcher.FORWARD_MAPPING));
+        assertEquals("outer=1", attributes.get(RequestDispatcher.FORWARD_QUERY_STRING));
+        assertEquals(DispatcherType.FORWARD, servletRequest.getDispatcherType(), "嵌套 forward 返回后恢复外层派发类型");
+    }
+
+    @Test
+    void forward_restoresDispatcherTypeAndAttributesOnException() {
+        when(webResponse.isCommitted()).thenReturn(false);
+        attributes.put(RequestDispatcher.FORWARD_REQUEST_URI, "/outer/uri");
+        doAnswer(inv -> {
+            assertEquals(DispatcherType.FORWARD, servletRequest.getDispatcherType());
+            assertEquals("/original", attributes.get(RequestDispatcher.FORWARD_REQUEST_URI));
+            throw new RuntimeException("forward failed");
+        }).when(dispatcherHandler).forward(any(), any(), any(),
+                eq(io.springperf.web.core.filter.DispatcherType.FORWARD));
+
+        assertThrows(RuntimeException.class, () -> dispatcher.forward(servletRequest, servletResponse));
+        assertEquals(DispatcherType.REQUEST, servletRequest.getDispatcherType());
+        assertEquals("/outer/uri", attributes.get(RequestDispatcher.FORWARD_REQUEST_URI), "异常路径也要恢复外层值");
+        assertFalse(attributes.containsKey(RequestDispatcher.FORWARD_MAPPING), "外层没有的属性仍应移除");
+    }
+
+    @Test
+    void forward_nonSupportDispatcher_throwsWithoutLeakingAttributes() {
+        when(webResponse.isCommitted()).thenReturn(false);
+        when(webContext.getDispatcherHandler()).thenReturn(new DispatcherHandler());
+
+        assertThrows(ServletException.class, () -> dispatcher.forward(servletRequest, servletResponse));
+
+        assertTrue(attributes.isEmpty(), "校验失败时不得写入 FORWARD_* 属性");
+        assertEquals(DispatcherType.REQUEST, servletRequest.getDispatcherType());
     }
 
     @Test
@@ -242,11 +322,12 @@ class PerfRequestDispatcherTest {
     void forward_noQueryString_removesForwardQueryStringAttribute() throws Exception {
         when(webResponse.isCommitted()).thenReturn(false);
         when(webRequest.getUriStrWithQuery()).thenReturn("/original");
+        Map<String, Object> snapshot = captureForwardAttributesDuringDispatch();
 
         dispatcher.forward(servletRequest, servletResponse);
 
-        verify(requestContext).setAttribute(RequestDispatcher.FORWARD_QUERY_STRING, null);
-        verify(requestContext, never()).setAttribute(RequestDispatcher.FORWARD_QUERY_STRING, "/original");
+        assertFalse(snapshot.containsKey(RequestDispatcher.FORWARD_QUERY_STRING), "执行期间无查询串时属性必须不存在");
+        assertNoForwardAttributesLeaked();
     }
 
     @Test
@@ -280,10 +361,11 @@ class PerfRequestDispatcherTest {
     @Test
     void forward_setsMappingOfOriginalRequest() throws Exception {
         when(webResponse.isCommitted()).thenReturn(false);
+        Map<String, Object> snapshot = captureForwardAttributesDuringDispatch();
 
         dispatcher.forward(servletRequest, servletResponse);
 
-        HttpServletMapping mapping = (HttpServletMapping) attributes.get(RequestDispatcher.FORWARD_MAPPING);
+        HttpServletMapping mapping = (HttpServletMapping) snapshot.get(RequestDispatcher.FORWARD_MAPPING);
         assertNotNull(mapping, "Servlet 4.0+ forward 也必须设置 FORWARD_MAPPING（HttpServletMapping）");
         assertEquals("/original", mapping.getPattern(), "FORWARD_MAPPING 描述原始请求，而非转发目标");
         assertEquals("original", mapping.getMatchValue());
@@ -364,13 +446,20 @@ class PerfRequestDispatcherTest {
     @Test
     void forward_wrappedRequest_setsDispatcherTypeOnUnderlyingPerfRequest() throws Exception {
         when(webResponse.isCommitted()).thenReturn(false);
+        // 用真实属性表捕获执行期间的派发类型（返回后已恢复，不能只看终值）
+        Map<String, Object> seen = new HashMap<>();
+        doAnswer(inv -> {
+            seen.put("type", servletRequest.getDispatcherType());
+            return null;
+        }).when(dispatcherHandler).forward(any(), any(), any(),
+                eq(io.springperf.web.core.filter.DispatcherType.FORWARD));
         javax.servlet.http.HttpServletRequestWrapper wrapped = new javax.servlet.http.HttpServletRequestWrapper(
                 servletRequest);
 
         dispatcher.forward(wrapped, servletResponse);
 
-        assertEquals(DispatcherType.FORWARD, servletRequest.getDispatcherType(),
-                "Filter 包装后仍须把派发类型写到底层 PerfHttpServletRequest");
+        assertEquals(DispatcherType.FORWARD, seen.get("type"), "Filter 包装后仍须把派发类型写到底层 PerfHttpServletRequest");
+        assertEquals(DispatcherType.REQUEST, servletRequest.getDispatcherType(), "返回后须恢复 REQUEST");
     }
 
     @Test

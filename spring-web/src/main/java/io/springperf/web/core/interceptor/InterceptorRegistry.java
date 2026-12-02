@@ -171,12 +171,38 @@ public class InterceptorRegistry extends WebComponentContainer {
 
 
     protected List<HandlerInterceptor> getInterceptors(WebServerHttpRequest request) {
-        List<HandlerInterceptor> interceptors = request.getRequestContext().getAttribute(INTERCEPTORS_ATTRIBUTE);
+        List<HandlerInterceptor> interceptors = currentInterceptors(request);
         if (interceptors == null) {
             interceptors = realGetInterceptors(request);
             request.getRequestContext().setAttribute(INTERCEPTORS_ATTRIBUTE, interceptors);
         }
         return interceptors;
+    }
+
+    /**
+     * 读取当前请求上「已解析并缓存」的拦截器列表，不做解析；未解析时返回 {@code null}。
+     * <p>
+     * 缓存是 preHandle / postHandle / afterCompletion / afterConcurrentHandlingStarted 的共同取数来源，因此它天然是
+     * 「本次派发实际使用的那一份列表」。嵌套派发（forward / include）与异步重放需要成对保存、还原这个快照，故对外暴露只读读取。
+     * </p>
+     */
+    public List<HandlerInterceptor> currentInterceptors(WebServerHttpRequest request) {
+        return request.getRequestContext().getAttribute(INTERCEPTORS_ATTRIBUTE);
+    }
+
+    /**
+     * 替换请求上的拦截器缓存，并返回替换前的值；{@code interceptors} 传 {@code null} 表示「丢掉缓存，下次按当前
+     * {@link io.springperf.web.core.mapping.MappingResult} 重新解析」。
+     * <p>
+     * 与 {@link #currentInterceptors(WebServerHttpRequest)} 配对使用（push 语义），调用方必须在 finally 里把旧值换回去。
+     * 不提供直接的缓存键访问：缓存策略属于本类，外部（如 servlet 模块的嵌套派发）只表达「换一份 / 还回去」的意图。
+     * </p>
+     */
+    public List<HandlerInterceptor> swapInterceptors(WebServerHttpRequest request,
+            List<HandlerInterceptor> interceptors) {
+        List<HandlerInterceptor> previous = currentInterceptors(request);
+        request.getRequestContext().setAttribute(INTERCEPTORS_ATTRIBUTE, interceptors);
+        return previous;
     }
 
     /**
