@@ -39,6 +39,7 @@ python parse-inlining.py inlining.txt
 python alloc-by-thread.py <导出的 jfr 文本>   # 按线程归因
 python alloc-top.py <导出的 jfr 文本>         # 分配热点Top N
 python alloc-diff.py <base.txt> <cur.txt>     # 两版本差值
+python analyze-allocation.py <导出的 jfr 文本>  # 按框架栈帧归因
 ```
 
 ## 脚本清单
@@ -57,7 +58,9 @@ python alloc-diff.py <base.txt> <cur.txt>     # 两版本差值
 | `noise-probe.sh` | 快速探测当前机器的噪声水平 |
 | `perf-env.sh` | 共用环境变量（被其余脚本 source） |
 | `parse-inlining.py` | 解析 `PrintInlining` 输出 |
+| `analyze_jfr.py` | CPU 热点：按 `jdk.ExecutionSample` 归集叶子方法 / 全部栈帧（读取 `jfr print` 导出的文本） |
 | `alloc-by-thread.py` / `alloc-top.py` / `alloc-diff.py` | JFR 分配分析 |
+| `analyze-allocation.py` | 按栈中第一个 `io.springperf` 帧归因分配权重（仅列候选，不做定量排序） |
 
 > `verify-throughput.sh` 与 `noise-probe.sh` 是快速探查手段，**不能代替 `wsl-abba2.sh` 出结论**。
 

@@ -130,12 +130,12 @@ public class StreamingResponseBodyReturnValueResolver extends BaseAsyncReturnVal
         }
     }
 
-    /** 8KB 攒帧；每帧复制一份交给 emitter，避免复用缓冲被后续写入覆盖。 */
+    /** 8KB 攒帧；满帧直接移交缓冲并换新缓冲，只有尾帧按实际长度复制。 */
     private static final class FrameOutputStream extends OutputStream {
 
         private final ByteStreamEmitter emitter;
 
-        private final byte[] buf = new byte[FRAME_SIZE];
+        private byte[] buf = new byte[FRAME_SIZE];
 
         private int count;
 
@@ -183,8 +183,16 @@ public class StreamingResponseBodyReturnValueResolver extends BaseAsyncReturnVal
             if (count == 0) {
                 return;
             }
-            emitter.sendFrame(Arrays.copyOf(buf, count));
-            count = 0;
+            if (count == buf.length) {
+                byte[] frame = buf;
+                buf = new byte[FRAME_SIZE];
+                count = 0;
+                emitter.sendFrame(frame);
+            } else {
+                byte[] frame = Arrays.copyOf(buf, count);
+                count = 0;
+                emitter.sendFrame(frame);
+            }
         }
     }
 }

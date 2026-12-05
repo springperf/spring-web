@@ -13,6 +13,7 @@
 
 | 版本 | 日期 | 主题 |
 |------|------|------|
+| **3.5.9** | 未发布 | 派发类型感知的 Filter 链与动态 Filter 派发声明、`forward:` 视图与 Flash/RedirectAttributes、Spring MVC 视图/内容协商桥接；视图后缀与协商模板命名对齐 Spring MVC，异步与 Filter 部分公开签名调整 |
 | **4.1.8** | 2026-11-27 | 同步 3.5.8 变更到 Boot 4.1 基线（并新增 Boot 4.2 可选兼容）；Servlet 规范语义收紧、动态注册生效、批处理默认 2ms 攒批窗口、重复 `startAsync` 与日期头解析抛异常 |
 | **2.7.8** | 2026-11-26 | 支持的 Spring Boot 收敛为 2.7.x；预设 `Content-Type` 与返回值类型不匹配时改为显式失败 |
 | **3.5.8** | 2026-11-25（预计） | Servlet 规范语义收紧并真正实现动态注册；批处理默认启用 2ms 攒批窗口；重复 `startAsync` 与日期头解析改为抛异常 |
@@ -20,6 +21,18 @@
 | **3.5.7** | 2026-10-08 | 配置键对齐 Spring Boot / Tomcat：移除旧配置键别名，扩展点签名与兼容层类调整 |
 | **2.7.6** | 2026-09-10 | 模块拆分（`spring-web-support` → `spring-web-servlet` + `spring-web-mvc-support`）、`redirect:` 语义收紧、视图解析失败不再静默、生产级 Netty / 线程池默认值 |
 | **2.7.4** | 2026-08-06 | `JsonConverter` 接口新增抽象方法 `toJsonBytes(Object)` |
+
+---
+## [3.5.9] - 未发布
+| 项 | 旧行为 | 新行为 |
+|---|---|---|
+| `AsyncSupportUtils.WEB_ASYNC_REQUEST_ATTRIBUTE` | `public static final RequestAttribute<PerfAsyncWebRequest>`，外部可直接读写异步持有者 | 改为私有，不再对外暴露；新增 `getAsyncWebRequestOrNull(WebServerHttpRequest)` 只读查询（未进入异步返回 `null`）。**迁移**：改用 `getAsyncWebRequestOrNull` / `isAsyncRequest`；不要依赖内部属性常量 |
+| `DispatcherHandler.asyncDispatch(WebServerHttpRequest, WebServerHttpResponse, Object)` | public 三参方法，直接传入并发结果并同步写回 | 改为 `asyncDispatch(WebServerHttpRequest, WebServerHttpResponse)`，并发结果从请求上已绑定的异步持有者读取；新增固定链末端 `asyncDispatchBody(WebServerHttpRequest, WebServerHttpResponse)`。**迁移**：调用方/子类覆写改为两参形式并确保结果已写入 `PerfAsyncWebRequest`；入口 `DispatcherHandler#asyncDispatch` 只在异步结果链内部使用 |
+| `ViewProperties.withoutSuffix(String, String)` | public 静态工具方法，供 Thymeleaf 去除已带后缀 | 方法移除；Thymeleaf 通过 `resolveResourceName` 按 `ContentTypeUtils.hasRecognizedFileExtension` 判定是否补后缀。**迁移**：外部若需去后缀请自行判空/判定后缀后截取，或直接传纯视图名 |
+| 动态 Filter 派发声明与 `isMatchAfter` | 仅支持 `REQUEST` 与追加链尾；非 `REQUEST` 或 `isMatchAfter=false` 在注册时抛 `UnsupportedOperationException`；`@WebFilter(dispatcherTypes=...)` 不生效 | 支持 `REQUEST`/`FORWARD`/`INCLUDE`/`ASYNC` 逐类型映射及 `isMatchAfter` 前插/后插；`ERROR` 仍不支持并在登记时抛 `UnsupportedOperationException`；`setAsyncSupported` 仍为全局开关（映射 `ASYNC` 时告警）。**迁移**：去掉含 `ERROR` 的声明；检查 `isMatchAfter=false` 的链序与 `@WebFilter` 声明的派发类型，确保与预期执行范围一致 |
+| Servlet Filter 在框架异步结果链的参与 | 3.5.8 异步结果写回直接由 `DispatcherHandler#asyncDispatch` 处理，不经过 Filter 链 | 异步结果链改由 `WebFilterRegistry#doAsyncFilter` 执行：Servlet Filter 适配器默认参与（不受声明的 `dispatcherTypes` 影响），原生 `WebFilter` 默认不参与。**迁移**：确认现有 Servlet Filter 可重复用于异步结果写回且幂等；不希望参与的过滤逻辑改写为原生 `WebFilter` 并覆盖 `runOnAsyncResultDispatch()` 返回 `false` |
+| Thymeleaf 视图后缀与协商模板命名 | 带可识别扩展名的视图名（如 `home.json`）会因引擎二次拼后缀/存在性探测不一致，协商相关命名未统一 | 带可识别扩展名（`.html`/`.json`/`.js`/`.css`/`.xml` 等）的视图名按原名解析、不再追加 `spring.thymeleaf.suffix`；内容协商模板按「视图名.扩展名」定位（如 `templates/home.json`），模板模式按最终扩展名决定。**迁移**：若此前依赖 `home.json.html` 之类文件或非标准扩展名写法，将模板改名为对应完整视图名文件；普通无后缀视图名行为不变 |
+| `WebMvcConfigurer#configureViewResolvers` / `#configureContentNegotiation` | 不支持：桥接层忽略这些回调，自定义 `ViewResolver` 或媒体类型映射不生效 | 通过 `WebMvcConfigurerBridge` 桥接并实际参与视图解析与内容协商（`SpringViewResolverAdapter` / `ContentNegotiationConfigurer`）。**迁移**：检查项目中原本可能被忽略的这两个回调配置，确认其 `ViewResolver` 顺序与 `mediaTypes`/`ignoreAcceptHeader`/`favorParameter` 设置符合预期 |
 
 ---
 ## [4.1.8] - 2026-11-27

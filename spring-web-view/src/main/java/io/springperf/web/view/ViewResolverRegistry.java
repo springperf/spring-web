@@ -11,6 +11,7 @@ import io.springperf.web.http.WebServerHttpResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.ResolvableType;
 import org.springframework.core.annotation.AnnotatedElementUtils;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.context.request.async.DeferredResult;
@@ -98,19 +99,37 @@ public class ViewResolverRegistry extends WebComponentContainer {
             return null;
         }
         Locale locale = req != null ? req.getLocale() : Locale.getDefault();
-        for (NegotiationCandidate candidate : candidates(viewName, req)) {
-            for (ViewResolver resolver : resolvers) {
-                View view;
-                try {
-                    view = resolver.resolveViewName(candidate.viewName, locale, req);
-                } catch (Exception ex) {
-                    // 保留根因：模板语法错误/初始化失败不能被后续 resolver 的 null 掩盖成泛化 500
-                    throw new IllegalStateException("ViewResolver " + resolver.getClass().getName()
-                            + " failed to resolve view '" + candidate.viewName + "'", ex);
-                }
-                if (view != null) {
-                    return candidate.mediaType == null ? view : new NegotiatedView(view, candidate.mediaType);
-                }
+        // 默认热路径不配置媒体类型后缀（或请求无 headers）：直接遍历解析器，不创建候选对象/列表，
+        // 也不读取 Accept 头；既保持既有行为，也省掉每请求的协商临时对象。
+        if (mediaTypeSuffixes.isEmpty() || req == null) {
+            return resolveName(viewName, locale, req);
+        }
+        HttpHeaders headers = req.getHeaders();
+        if (headers == null) {
+            return resolveName(viewName, locale, req);
+        }
+        for (NegotiationCandidate candidate : candidates(viewName, headers)) {
+            View view = resolveName(candidate.viewName, locale, req);
+            if (view != null) {
+                return candidate.mediaType == null ? view : new NegotiatedView(view, candidate.mediaType);
+            }
+        }
+        return null;
+    }
+
+    private View resolveName(String viewName, Locale locale, WebServerHttpRequest req) {
+        for (ViewResolver resolver : resolvers) {
+            View view;
+            try {
+                view = resolver.resolveViewName(viewName, locale, req);
+            } catch (Exception ex) {
+                // 保留根因：模板语法错误/初始化失败不能被后续 resolver 的 null 掩盖成泛化 500
+                throw new IllegalStateException(
+                        "ViewResolver " + resolver.getClass().getName() + " failed to resolve view '" + viewName + "'",
+                        ex);
+            }
+            if (view != null) {
+                return view;
             }
         }
         return null;
@@ -122,17 +141,12 @@ public class ViewResolverRegistry extends WebComponentContainer {
      * <p>
      * 原始视图按 HTML 处理：客户端用 {@code text/html;q=0} 明确拒绝时不追加兜底候选，避免绕过 Accept 质量值。
      * </p>
+     * <p>
+     * 调用前提由 {@link #resolve} 保证：{@code mediaTypeSuffixes} 非空且请求携带 headers。
+     * </p>
      */
-    private List<NegotiationCandidate> candidates(String viewName, WebServerHttpRequest req) {
-        // 未配置媒体类型后缀时不进入协商：既省掉默认热路径上的 Accept 解析与遍历，也保持既有行为
-        // （原先 text/html;q=0 会让本可解析的视图变成空列表 → 500）。
-        if (mediaTypeSuffixes.isEmpty()) {
-            return Collections.singletonList(new NegotiationCandidate(viewName, null));
-        }
-        if (req == null || req.getHeaders() == null) {
-            return Collections.singletonList(new NegotiationCandidate(viewName, null));
-        }
-        List<MediaType> accepted = req.getHeaders().getAccept();
+    private List<NegotiationCandidate> candidates(String viewName, HttpHeaders headers) {
+        List<MediaType> accepted = headers.getAccept();
         boolean rawAcceptable = rawViewAcceptable(accepted);
         List<NegotiationCandidate> negotiated = null;
         for (Map.Entry<MediaType, String> entry : mediaTypeSuffixes.entrySet()) {

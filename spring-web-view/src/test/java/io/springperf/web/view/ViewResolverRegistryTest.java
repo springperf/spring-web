@@ -307,15 +307,13 @@ class ViewResolverRegistryTest {
 
         WebServerHttpRequest req = mock(WebServerHttpRequest.class);
         when(req.getLocale()).thenReturn(Locale.US);
-        HttpHeaders headers = spy(new HttpHeaders());
-        when(req.getHeaders()).thenReturn(headers);
 
         View view = mock(View.class);
         when(resolver.resolveViewName("home", Locale.US, req)).thenReturn(view);
 
         assertSame(view, registry.resolve("home", req));
-        // 未配置媒体类型后缀时不应在视图热路径上解析 Accept
-        verify(headers, never()).getAccept();
+        // 未配置媒体类型后缀时直接走无协商快路径：不读取请求头、不构建协商候选
+        verify(req, never()).getHeaders();
     }
 
     @Test
