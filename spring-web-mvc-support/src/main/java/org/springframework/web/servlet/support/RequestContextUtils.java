@@ -17,8 +17,8 @@ import jakarta.servlet.http.HttpServletResponseWrapper;
 /**
  * Spring MVC {@code RequestContextUtils} 的镜像实现，只保留 flash 相关 API。
  * <p>
- * 本框架在 {@code postHandle} 自动保存 output flash；通过本类拿到的 map 与 {@link RedirectAttributes} 写入的是同一份 live map，
- * 因此 {@code RequestContextUtils.getOutputFlashMap(request).put(...)} 与原生 Spring MVC 一样会被重定向保存。
+ * 本框架在 {@code postHandle} 自动保存 output flash；通过本类拿到的 map 与 {@link RedirectAttributes} 写入的是同一份 live map， 因此
+ * {@code RequestContextUtils.getOutputFlashMap(request).put(...)} 与原生 Spring MVC 一样会被重定向保存。
  * </p>
  */
 public final class RequestContextUtils {
@@ -37,8 +37,8 @@ public final class RequestContextUtils {
     }
 
     /**
-     * 显式保存 output flash，与 Spring MVC 的同名 API 对齐。框架默认已在 {@code postHandle} 保存，
-     * 调用方显式保存后清空本次请求的 output flash，避免重复存入 session。
+     * 显式保存 output flash，与 Spring MVC 的同名 API 对齐。框架默认已在 {@code postHandle} 保存， 调用方显式保存后清空本次请求的 output flash，避免重复存入
+     * session。
      */
     public static void saveOutputFlashMap(String location, HttpServletRequest request, HttpServletResponse response) {
         WebServerHttpRequest webRequest = webRequest(request);

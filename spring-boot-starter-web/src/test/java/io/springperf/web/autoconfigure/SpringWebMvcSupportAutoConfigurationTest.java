@@ -51,8 +51,7 @@ class SpringWebMvcSupportAutoConfigurationTest {
 
     @Test
     void redirectAttributesArgumentResolverProvider_createsBean() {
-        assertInstanceOf(
-                io.springperf.web.support.mvc.arg.provider.RedirectAttributesArgumentResolverProvider.class,
+        assertInstanceOf(io.springperf.web.support.mvc.arg.provider.RedirectAttributesArgumentResolverProvider.class,
                 config.redirectAttributesArgumentResolverProvider());
     }
 

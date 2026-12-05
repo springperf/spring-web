@@ -12,7 +12,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.io.InputStream;
 import java.net.URL;
-import java.util.Enumeration;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;

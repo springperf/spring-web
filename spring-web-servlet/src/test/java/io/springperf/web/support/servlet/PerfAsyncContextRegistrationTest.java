@@ -1,6 +1,6 @@
 package io.springperf.web.support.servlet;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.Mockito.*;
 
 import java.io.IOException;

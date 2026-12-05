@@ -52,8 +52,8 @@ public class JspFileServlet extends HttpServlet {
         Set<String> visited = existing == null ? new LinkedHashSet<>() : existing;
         req.setAttribute(VISITED_ATTRIBUTE, visited);
         if (!visited.add(jspFile)) {
-            throw new ServletException("JspFileServlet forward cycle detected at '" + jspFile + "' (visited: " + visited
-                    + ")");
+            throw new ServletException(
+                    "JspFileServlet forward cycle detected at '" + jspFile + "' (visited: " + visited + ")");
         }
         try {
             RequestDispatcher dispatcher = req.getRequestDispatcher(jspFile);
