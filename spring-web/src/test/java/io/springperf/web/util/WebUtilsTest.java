@@ -120,6 +120,92 @@ class WebUtilsTest {
         assertEquals("/a/b/c/d", WebUtils.pathJoin("/a/b", "/c/d"));
     }
 
+    // ==================== fragment / query 切分 ====================
+    // 共同不变量：fragment 内的 '?' 不是 query 起点（RFC 3986 §3.5）。四条用例成组，
+    // 任何一条单独改动都会打破「切片拼回去等于原串」的约束。
+
+    @Test
+    void stripFragment_noFragment_returnsSame() {
+        assertEquals("/a/b?x=1", WebUtils.stripFragment("/a/b?x=1"));
+    }
+
+    @Test
+    void stripFragment_fragmentAfterQuery_keepsQuery() {
+        assertEquals("/a/b?x=1", WebUtils.stripFragment("/a/b?x=1#sec"));
+    }
+
+    @Test
+    void stripFragment_fragmentBeforeQuestionMark_dropsItAll() {
+        // 这是本组的关键用例：'?' 落在 fragment 内，不属于 query
+        assertEquals("/a/b", WebUtils.stripFragment("/a/b#sec?x=1"));
+    }
+
+    @Test
+    void stripFragment_null_returnsEmpty() {
+        assertEquals("", WebUtils.stripFragment(null));
+    }
+
+    @Test
+    void fragmentPart_withFragment_includesHash() {
+        assertEquals("#sec", WebUtils.fragmentPart("/a/b#sec"));
+    }
+
+    @Test
+    void fragmentPart_withoutFragment_returnsEmpty() {
+        assertEquals("", WebUtils.fragmentPart("/a/b"));
+    }
+
+    @Test
+    void fragmentPart_fragmentContainsQuestionMark_keptVerbatim() {
+        assertEquals("#sec?x=1", WebUtils.fragmentPart("/a/b#sec?x=1"));
+    }
+
+    @Test
+    void fragmentPart_null_returnsEmpty() {
+        assertEquals("", WebUtils.fragmentPart(null));
+    }
+
+    @Test
+    void queryPart_queryBeforeFragment_returnsWithQuestionMark() {
+        assertEquals("?x=1", WebUtils.queryPart("/a/b?x=1#sec"));
+    }
+
+    @Test
+    void queryPart_questionMarkInsideFragment_returnsEmpty() {
+        assertEquals("", WebUtils.queryPart("/a/b#sec?x=1"));
+    }
+
+    @Test
+    void queryPart_noQuery_returnsEmpty() {
+        assertEquals("", WebUtils.queryPart("/a/b"));
+    }
+
+    @Test
+    void queryPart_trailingQuestionMark_returnsQuestionMarkOnly() {
+        assertEquals("?", WebUtils.queryPart("/a/b?"));
+    }
+
+    @Test
+    void pathPart_withQueryAndFragment_returnsPath() {
+        assertEquals("/a/b", WebUtils.pathPart("/a/b?x=1#sec"));
+    }
+
+    @Test
+    void pathPart_questionMarkInsideFragment_returnsPath() {
+        assertEquals("/a/b", WebUtils.pathPart("/a/b#sec?x=1"));
+    }
+
+    @Test
+    void pathPart_absoluteUrl_keepsAuthority() {
+        assertEquals("http://host:8080/a", WebUtils.pathPart("http://host:8080/a?x=1#f"));
+    }
+
+    @Test
+    void parts_reassembled_equalOriginal() {
+        String url = "http://host:8080/a;jsessionid=ABC?x=1&y=2#sec?z=3";
+        assertEquals(url, WebUtils.pathPart(url) + WebUtils.queryPart(url) + WebUtils.fragmentPart(url));
+    }
+
     // ==================== findAllSlashIndices ====================
 
     @Test

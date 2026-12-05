@@ -262,6 +262,80 @@ class PerfHttpServletRequestSessionTest {
 
     /* ==================== session ==================== */
 
+    /** 计数 getCookies() 调用，白盒验证 session cookie 快探测是否真的绕开 Netty 全量解码。 */
+    private static class CountingReq extends PerfHttpServletRequest {
+        int cookieCalls;
+
+        CountingReq(WebServerHttpRequest delegate) {
+            super(delegate);
+        }
+
+        @Override
+        public Cookie[] getCookies() {
+            cookieCalls++;
+            return super.getCookies();
+        }
+    }
+
+    @Test
+    void getRequestedSessionId_withoutSessionCookie_skipsCookieDecode_andStillReadsUrlRewrite() {
+        sessionManager();
+        headers("Cookie", "theme=dark; lang=zh");
+        when(request.getUriStr()).thenReturn("/ctx/page;jsessionid=from-url");
+        CountingReq req = new CountingReq(request);
+
+        assertEquals("from-url", req.getRequestedSessionId());
+        assertTrue(req.isRequestedSessionIdFromURL());
+        assertFalse(req.isRequestedSessionIdFromCookie());
+        assertEquals(0, req.cookieCalls, "无 session cookie 时不应触发 Netty Cookie 全量解码");
+        // 快探测只跳过 session id 解析路径，业务后续显式取 Cookie 仍能正常解码
+        assertEquals(2, req.getCookies().length);
+        assertEquals(1, req.cookieCalls);
+    }
+
+    @Test
+    void getRequestedSessionId_withSessionCookie_decodesOnce() {
+        sessionManager();
+        headers("Cookie", "theme=dark; SESSION=sid-1");
+        CountingReq req = new CountingReq(request);
+
+        assertEquals("sid-1", req.getRequestedSessionId());
+        assertTrue(req.isRequestedSessionIdFromCookie());
+        assertEquals(1, req.cookieCalls, "命中 session cookie 名时仍走完整解码");
+    }
+
+    @Test
+    void getRequestedSessionId_cookieNameInsideOtherValue_fallsBackToFullDecode() {
+        sessionManager();
+        // 裸名误命中（名字出现在别的 cookie 值里）只应多走一次解码，不得改变解析结果
+        headers("Cookie", "note=SESSION=not-a-session; theme=dark");
+        CountingReq req = new CountingReq(request);
+
+        assertNull(req.getRequestedSessionId());
+        assertEquals(1, req.cookieCalls);
+    }
+
+    @Test
+    void getRequestedSessionId_customCookieName_probeUsesConfiguredName() {
+        PerfHttpSessionManager manager = sessionManager();
+        when(manager.getCookieName()).thenReturn("SID");
+        headers("Cookie", "JSESSIONID=other");
+        CountingReq req = new CountingReq(request);
+
+        assertNull(req.getRequestedSessionId());
+        assertEquals(0, req.cookieCalls, "探测必须使用配置的 cookie 名，而非默认 JSESSIONID");
+    }
+
+    @Test
+    void getRequestedSessionId_nullHeaders_fallsBackWithoutException() {
+        sessionManager();
+        when(request.getHeaders()).thenReturn(null);
+        CountingReq req = new CountingReq(request);
+
+        assertNull(req.getRequestedSessionId());
+        assertEquals(1, req.cookieCalls, "headers 为 null 时保持原有容错路径");
+    }
+
     @Test
     void getRequestedSessionId_fromCookie() {
         sessionManager();

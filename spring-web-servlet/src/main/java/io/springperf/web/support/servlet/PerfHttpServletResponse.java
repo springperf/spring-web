@@ -7,6 +7,7 @@ import io.netty.handler.codec.http.cookie.ServerCookieEncoder;
 import io.springperf.web.http.WebServerHttpResponse;
 import io.springperf.web.support.servlet.context.PerfServletContext;
 import io.springperf.web.support.servlet.context.ServletAdapterContext;
+import io.springperf.web.util.WebUtils;
 import jakarta.servlet.ServletOutputStream;
 import jakarta.servlet.WriteListener;
 import jakarta.servlet.SessionTrackingMode;
@@ -353,13 +354,10 @@ public class PerfHttpServletResponse extends AbstractFastFailHttpServletResponse
         if (url.contains(";jsessionid=")) {
             return url;
         }
-        int fragmentIdx = url.indexOf('#');
-        String beforeFragment = fragmentIdx >= 0 ? url.substring(0, fragmentIdx) : url;
-        String afterFragment = fragmentIdx >= 0 ? url.substring(fragmentIdx) : "";
-        int queryIdx = beforeFragment.indexOf('?');
-        String path = queryIdx >= 0 ? beforeFragment.substring(0, queryIdx) : beforeFragment;
-        String query = queryIdx >= 0 ? beforeFragment.substring(queryIdx) : "";
-        return path + ";jsessionid=" + sessionId + query + afterFragment;
+        // 按 path / query / fragment 三段拼接：fragment 必须先分离，query 才不会把 '#...' 之后的内容算进来
+        // （/p#sec?x=1 里的 ?x=1 属于 fragment，会话标识要插在 path 之后、fragment 之前）。
+        return WebUtils.pathPart(url) + ";jsessionid=" + sessionId + WebUtils.queryPart(url)
+                + WebUtils.fragmentPart(url);
     }
 
     private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.RFC_1123_DATE_TIME.withLocale(Locale.US)

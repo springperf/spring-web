@@ -572,8 +572,11 @@ public class PerfHttpServletRequest extends AbstractFastFailHttpServletRequest {
     /**
      * 解析并缓存「客户端提交的 session id」（cookie 优先，其次 URL 路径参数），同时维护两个来源标志。
      * <p>
-     * 双检锁：cookie/URI 在一次请求内不变，且解析有实际成本（遍历 Cookie[] + URI 逐字符扫描 + 大小写不敏感匹配），一次请求内被多处调用，故只解析一次。volatile 写
+     * 双检锁：cookie/URI 在一次请求内不变，且解析有实际成本（Cookie 头全量解码 + 遍历 Cookie[] + URI 逐字符扫描 + 大小写不敏感匹配），一次请求内被多处调用，故只解析一次。volatile 写
      * {@link #clientSessionIdParsed} 发布结果，读侧首次判断无锁。
+     * <p>
+     * Cookie 侧先做零分配快探测（{@link #mayContainSessionCookie}）：原始 Cookie 头里没有配置的 session cookie 名时， 跳过 {@link #getCookies()}
+     * 的 Netty 全量解码。注意<b>不能跳过后面的 URI 回读</b>，否则 URL 重写跟踪模式会失效。
      * </p>
      *
      * @return 客户端提交的 id；null 表示客户端未携带（此时调用方需回退到新建会话 id）
@@ -591,7 +594,7 @@ public class PerfHttpServletRequest extends AbstractFastFailHttpServletRequest {
             if (manager != null) {
                 cookieName = manager.getCookieName();
             }
-            Cookie[] allCookies = getCookies();
+            Cookie[] allCookies = mayContainSessionCookie(cookieName) ? getCookies() : null;
             if (allCookies != null) {
                 for (Cookie cookie : allCookies) {
                     if (cookieName.equals(cookie.getName())) {
@@ -612,6 +615,26 @@ public class PerfHttpServletRequest extends AbstractFastFailHttpServletRequest {
             clientSessionIdParsed = true;
             return cachedClientSessionId;
         }
+    }
+
+    /**
+     * session cookie 的零分配快探测：原始 Cookie 头里连配置的 cookie 名都没有时，{@link #getCookies()} 必然找不到它， 因此可以直接跳过 Netty
+     * {@code ServerCookieDecoder.STRICT.decode()} 全量解码及其 {@code Set}/{@code Cookie[]}/{@code Cookie} 分配。
+     * <p>
+     * 保守匹配用裸 cookie 名（不带 {@code =}）：任何能被 STRICT 解码成该名字的片段都必然字面包含它； 误命中（名字恰好出现在别的 cookie 值里）只是退回原路径，不产生正确性风险。headers 为
+     * null 或没有 Cookie 头时也走原路径， 既保持 {@link #getCookies()} 的容错契约，又让空结果照常缓存。
+     * </p>
+     */
+    private boolean mayContainSessionCookie(String cookieName) {
+        if (cookieName == null || cookieName.isEmpty()) {
+            return true;
+        }
+        org.springframework.http.HttpHeaders headers = request.getHeaders();
+        if (headers == null) {
+            return true;
+        }
+        String cookieHeader = headers.getFirst(HttpHeaders.Names.COOKIE);
+        return cookieHeader == null || cookieHeader.indexOf(cookieName) >= 0;
     }
 
     /**
