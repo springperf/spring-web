@@ -95,9 +95,13 @@ public class WebFilterRegistry extends WebComponentContainer {
     public void doFilter(WebServerHttpRequest request, WebServerHttpResponse response, DispatcherType dispatcherType)
             throws Exception {
         DispatcherType type = dispatcherType != null ? dispatcherType : DispatcherType.REQUEST;
-        FilterChain end = (req, resp) -> dispatcherHandler.handleAfterFilter(req, resp,
-                io.springperf.web.core.mapping.MappingResult.get(req));
-        new LocalFilterChain(initFiltersForDispatch(request, type), end).doFilter(request, response);
+        List<WebFilter> filters = initFiltersForDispatch(request, type);
+        if (filters == null) {
+            dispatcherHandler.handleAfterFilter(request, response, MappingResult.get(request));
+            return;
+        }
+        FilterChain end = (req, resp) -> dispatcherHandler.handleAfterFilter(req, resp, MappingResult.get(req));
+        LocalFilterChain.usingOwnedFilters(filters, end).doFilter(request, response);
     }
 
     /**
@@ -160,9 +164,12 @@ public class WebFilterRegistry extends WebComponentContainer {
         return filters;
     }
 
-    /** 运行时按目标路径与派发类型选择 filter：forward/include 的 URL 匹配针对目标路径（Servlet 规范语义）。 */
+    /**
+     * 运行时按目标路径与派发类型选择 filter：forward/include 的 URL 匹配针对目标路径（Servlet 规范语义）。
+     * 无匹配时返回 {@code null}，避免常见的无嵌套 filter 场景为委派链额外创建空列表。
+     */
     private List<WebFilter> initFiltersForDispatch(WebServerHttpRequest request, DispatcherType dispatcherType) {
-        List<WebFilter> filters = new ArrayList<>();
+        List<WebFilter> filters = null;
         String path = request.getPath();
         for (WebFilterRegistration registration : registrations) {
             WebFilter filter = registration.getFilter();
@@ -171,6 +178,9 @@ public class WebFilterRegistry extends WebComponentContainer {
                             : dispatcherType == DispatcherType.ASYNC ? filter.runOnServletAsyncDispatch()
                                     : filter.runOnRequestDispatch();
             if (runs && registration.matches(path)) {
+                if (filters == null) {
+                    filters = new ArrayList<>();
+                }
                 filters.add(filter);
             }
         }
