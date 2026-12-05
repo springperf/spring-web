@@ -386,4 +386,15 @@ class RedirectViewTest {
                 () -> view.render(Map.of("host", "evil.com"), req, mockResp()));
         assertTrue(ex.getMessage().contains(ViewProperties.REDIRECT_HOSTS), "展开后的 host 也必须过白名单，不能让模板变量绕过校验");
     }
+
+    @Test
+    void render_uriTemplateWithIllegalChars_isNotTreatedAsVariable() throws Exception {
+        // 变量名限定 URI 模板合法字符：含空格的花括号是字面量，不能被当成模型键去展开成路径段
+        RedirectView view = new RedirectView("/orders/{a b}");
+        WebServerHttpRequest req = mockReq("");
+        WebServerHttpResponse resp = mockResp();
+        view.render(Map.of("id", "42", "a b", "literal"), req, resp);
+        assertEquals("/orders/{a b}?a%20b=literal&id=42", resp.getHeaders().getFirst(HttpHeaders.LOCATION),
+                "花括号原样保留；未展开的模型属性照常作为 query 参数输出");
+    }
 }

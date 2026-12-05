@@ -46,6 +46,53 @@ public class WebUtils {
     }
 
     /**
+     * 去掉 fragment（'#' 及其后）后的 URL。
+     * <p>
+     * fragment 不会发给服务器，任何按 path / query 解析 Location 的代码都必须先截掉它： {@code /target#sec?x=1} 里的 {@code ?x=1} 属于 fragment，不是
+     * query（RFC 3986 §3.5）。
+     * </p>
+     */
+    public static String stripFragment(String url) {
+        if (url == null) {
+            return "";
+        }
+        int hash = url.indexOf('#');
+        return hash >= 0 ? url.substring(0, hash) : url;
+    }
+
+    /**
+     * URL 的 fragment 段（含前导 '#'）；没有 fragment 时返回空串。 返回值可直接拼接到 {@link #stripFragment} 之后还原原串。
+     */
+    public static String fragmentPart(String url) {
+        if (url == null) {
+            return "";
+        }
+        int hash = url.indexOf('#');
+        return hash >= 0 ? url.substring(hash) : "";
+    }
+
+    /**
+     * URL 的 query 段（含前导 '?'），**只取 fragment 之前的部分**；没有 query 时返回空串。
+     * <p>
+     * 先截 fragment 再找 '?' 是这里的核心：反过来先找 '?' 会把 fragment 里的问号当成 query 起点。
+     * </p>
+     */
+    public static String queryPart(String url) {
+        String beforeFragment = stripFragment(url);
+        int q = beforeFragment.indexOf('?');
+        return q >= 0 ? beforeFragment.substring(q) : "";
+    }
+
+    /**
+     * URL 的 path 段（fragment 与 query 之前）。{@code /a/b?x=1#f} 返回 {@code /a/b}。
+     */
+    public static String pathPart(String url) {
+        String beforeFragment = stripFragment(url);
+        int q = beforeFragment.indexOf('?');
+        return q >= 0 ? beforeFragment.substring(0, q) : beforeFragment;
+    }
+
+    /**
      * 返回字符串中所有 '/' 的位置下标。
      *
      * @param url

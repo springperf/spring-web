@@ -5,6 +5,7 @@ import io.springperf.web.context.WebContext;
 import io.springperf.web.core.mapping.route.PathPatternRouter;
 import io.springperf.web.http.WebServerHttpRequest;
 import io.springperf.web.http.WebServerHttpResponse;
+import io.springperf.web.util.WebUtils;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -36,8 +37,11 @@ public class RedirectView implements View {
     /** 正常只有一个取值；上限仅防御「按租户/环境拼接出大量不同配置串」导致的无界增长，超出后不缓存但仍正确解析。 */
     private static final int MAX_CACHED_ALLOWED_HOSTS = 8;
 
-    /** {@code redirect:/orders/{id}} 的 URI 模板变量；只匹配单层花括号，不吞掉嵌套表达式。 */
-    private static final Pattern URI_TEMPLATE_VARIABLE = Pattern.compile("\\{([^{}]+)\\}");
+    /**
+     * {@code redirect:/orders/{id}} 的 URI 模板变量。变量名限定为 URI 模板的合法字符集（字母、数字、{@code _ . -}），
+     * 避免把 {@code /orders/{a b}} 这类含空白的字面花括号当成变量名去查模型。
+     */
+    private static final Pattern URI_TEMPLATE_VARIABLE = Pattern.compile("\\{([A-Za-z0-9_.-]+)\\}");
 
     private final String redirectUrl;
     private final HttpStatusCode status;
@@ -103,11 +107,10 @@ public class RedirectView implements View {
         String query = buildQueryString(queryModel);
         if (!query.isEmpty()) {
             // query 必须落在 fragment 之前：/#section?a=1 里的 ?a=1 属于 fragment，浏览器不会发给服务器。
-            // 判断「是否已有 query」也只数 fragment 之前的部分，避免 fragment 里的 ? 误判成已有 query。
-            int fragmentIdx = location.indexOf('#');
-            String beforeFragment = fragmentIdx >= 0 ? location.substring(0, fragmentIdx) : location;
-            String fragment = fragmentIdx >= 0 ? location.substring(fragmentIdx) : "";
-            location = beforeFragment + (beforeFragment.indexOf('?') >= 0 ? "&" : "?") + query + fragment;
+            // 判断「是否已有 query」也只数 fragment 之前的部分（stripFragment 已按 '#' 截断），避免 fragment 里的 ? 误判成已有 query。
+            String beforeFragment = WebUtils.stripFragment(location);
+            location = beforeFragment + (beforeFragment.indexOf('?') >= 0 ? "&" : "?") + query
+                    + WebUtils.fragmentPart(location);
         }
         resp.getHeaders().set(HttpHeaders.LOCATION, location);
     }
