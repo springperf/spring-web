@@ -136,10 +136,20 @@
             <scope>provided</scope>
         </dependency>
 
-        <!-- test -->
+        <!-- test（api/params/engine 均由 Spring Boot BOM 管理版本，不使用聚合 junit-jupiter POM） -->
         <dependency>
             <groupId>org.junit.jupiter</groupId>
-            <artifactId>junit-jupiter</artifactId>
+            <artifactId>junit-jupiter-api</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter-params</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter-engine</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>
@@ -221,8 +231,8 @@
                                 <!-- pitest-junit5-plugin 自带的 launcher 版本低于本项目实际使用的 platform
                                      （jupiter 5.12.2 → platform 1.12.2），两者不齐会在 minion 里报
                                      "OutputDirectoryProvider not available" 并直接失败。
-                                     注意：pom 的 junit-jupiter.version=5.10.5 只指向聚合 POM，api/engine 仍由
-                                     Boot BOM 决定为 5.12.2，因此这里必须对齐 1.12.2 而不是 5.10.5。 -->
+                                     注意：JUnit 版本由 Boot BOM 决定（junit-jupiter 5.12.2 / platform 1.12.2），
+                                     因此这里必须对齐 platform 1.12.2。 -->
                                 <groupId>org.junit.platform</groupId>
                                 <artifactId>junit-platform-launcher</artifactId>
                                 <version>1.12.2</version>

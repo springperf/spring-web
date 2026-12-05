@@ -38,8 +38,8 @@ public class RedirectView implements View {
     private static final int MAX_CACHED_ALLOWED_HOSTS = 8;
 
     /**
-     * {@code redirect:/orders/{id}} 的 URI 模板变量。变量名限定为 URI 模板的合法字符集（字母、数字、{@code _ . -}），
-     * 避免把 {@code /orders/{a b}} 这类含空白的字面花括号当成变量名去查模型。
+     * {@code redirect:/orders/{id}} 的 URI 模板变量。变量名限定为 URI 模板的合法字符集（字母、数字、{@code _ . -}）， 避免把 {@code /orders/{a b}}
+     * 这类含空白的字面花括号当成变量名去查模型。
      */
     private static final Pattern URI_TEMPLATE_VARIABLE = Pattern.compile("\\{([A-Za-z0-9_.-]+)\\}");
 

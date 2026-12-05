@@ -220,10 +220,17 @@ class StreamingResponseBodyReturnValueResolverTest {
 
     @Test
     void resolveReturnValue_oneByteOverFrameSplitsIntoFullFramePlusRemainder() throws Exception {
-        resolver.resolveReturnValue(body(out -> out.write(new byte[8193])), null, req, resp);
+        byte[] payload = new byte[8193];
+        for (int i = 0; i < payload.length; i++) {
+            payload[i] = (byte) (i * 31);
+        }
+        resolver.resolveReturnValue(body(out -> out.write(payload)), null, req, resp);
         runCallable();
 
         assertThat(frameSizes()).containsExactly(8192, 1);
+        // 满帧直接移交缓冲后，后续写入必须使用新缓冲，不能改写已发送帧的内容
+        assertThat(sender.sent.get(0)).isEqualTo(Arrays.copyOfRange(payload, 0, 8192));
+        assertThat(sender.sent.get(1)).isEqualTo(new byte[] { payload[8192] });
     }
 
     @Test

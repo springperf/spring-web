@@ -1284,8 +1284,8 @@ class WebMvcConfigurerBridgeTest {
 
         invoker.invoke(new Object[] { req, resp });
 
-        verify(resp, org.mockito.Mockito.atLeastOnce()).setStatusCode(
-                org.springframework.http.HttpStatus.MOVED_PERMANENTLY);
+        verify(resp, org.mockito.Mockito.atLeastOnce())
+                .setStatusCode(org.springframework.http.HttpStatus.MOVED_PERMANENTLY);
         verify(resp, org.mockito.Mockito.never()).setStatusCode(org.springframework.http.HttpStatus.FOUND);
         verify(resp).setHandled();
     }
