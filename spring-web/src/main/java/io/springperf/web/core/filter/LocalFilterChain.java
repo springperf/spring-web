@@ -22,7 +22,16 @@ public class LocalFilterChain implements FilterChain {
 
     /** 自定义末端：FORWARD/INCLUDE 按请求上的 MappingResult 进入 handler。FORWARD/INCLUDE 为低频路径，索引与链项随本次派发生存。 */
     public LocalFilterChain(List<WebFilter> filters, FilterChain terminal) {
-        this.filters = List.copyOf(filters);
+        this(filters, terminal, true);
+    }
+
+    /** 调用方持有新建且不再修改的私有列表时避免二次复制。 */
+    static LocalFilterChain usingOwnedFilters(List<WebFilter> ownedFilters, FilterChain terminal) {
+        return new LocalFilterChain(ownedFilters, terminal, false);
+    }
+
+    private LocalFilterChain(List<WebFilter> filters, FilterChain terminal, boolean copyFilters) {
+        this.filters = copyFilters ? List.copyOf(filters) : filters;
         this.terminal = terminal;
     }
 

@@ -273,6 +273,34 @@ class WebFilterRegistryTest {
     }
 
     @Test
+    void doFilter_forwardWithoutMatchingFilter_callsHandleAfterFilterDirectly() throws Exception {
+        WebContext webContext = createWebContext();
+        DispatcherHandler dh = mock(DispatcherHandler.class);
+        WebFilterRegistry registry = new WebFilterRegistry(dh);
+
+        WebFilter requestOnly = mock(WebFilter.class);
+        when(requestOnly.getComponentName()).thenReturn("requestOnly");
+        when(requestOnly.runOnRequestDispatch()).thenReturn(true);
+        registry.registerWebComponent(new WebFilterRegistration(requestOnly));
+
+        registry.initWithWebContext(webContext);
+        registry.initComponentPhase1();
+        registry.initComponentPhase2();
+        registry.initComponentPhase3();
+
+        BaseWebServerHttpRequest request = createMockRequest();
+        when(request.getPath()).thenReturn("/test");
+        WebServerHttpResponse response = mock(WebServerHttpResponse.class);
+        MappingResult mr = MappingResult.notFound();
+        MappingResult.set(request, mr);
+
+        registry.doFilter(request, response, DispatcherType.FORWARD);
+
+        verify(requestOnly, never()).doFilter(any(), any(), any());
+        verify(dh).handleAfterFilter(request, response, mr);
+    }
+
+    @Test
     void doFilter_nestedDispatch_usesLocalFilterIndex() throws Exception {
         WebContext webContext = createWebContext();
         DispatcherHandler dh = mock(DispatcherHandler.class);
