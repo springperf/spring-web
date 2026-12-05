@@ -203,6 +203,67 @@ class FlashMapSupportTest {
     }
 
     @Test
+    void saveOutputFlashMap_fragmentQuestionMark_isNotTargetRequestParam() {
+        // /show#sec?x=1 中的 x=1 属于 fragment，不会发给服务器；不能写进 targetRequestParams
+        saveFlash(newRequest("/source"), "/ctx/show#sec?x=1");
+
+        @SuppressWarnings("unchecked")
+        List<FlashMap> pending = (List<FlashMap>) sessionAttrs.get(FlashMapSupport.SESSION_FLASH_MAP_KEY);
+        assertNotNull(pending);
+        assertTrue(pending.get(0).getTargetRequestParams().isEmpty(), "fragment 内的 '?' 不得被当作 query 起点，否则 flash 永远匹配不上");
+
+        // 真实请求不带 x 参数，flash 仍应可见
+        WebServerHttpRequest target = newRequest("/show");
+        FlashMapSupport.retrieveInputFlashMap(target, newResponse());
+        assertEquals("hello", ModelContext.get(target).get("msg"));
+    }
+
+    @Test
+    void saveOutputFlashMap_queryBeforeFragment_isRecorded() {
+        // 真 query 在 fragment 之前时仍须记录（与上一用例互为边界）
+        saveFlash(newRequest("/source"), "/ctx/show?tab=2#sec");
+
+        @SuppressWarnings("unchecked")
+        List<FlashMap> pending = (List<FlashMap>) sessionAttrs.get(FlashMapSupport.SESSION_FLASH_MAP_KEY);
+        assertNotNull(pending);
+        assertEquals(java.util.Collections.singletonList("2"), pending.get(0).getTargetRequestParams().get("tab"), "fragment 之前的真实 query 必须记录");
+    }
+
+    @Test
+    void saveOutputFlashMap_queryBeforeFragment_matchesRequestCarryingThatParam() {
+        // 同时存在 query 与 fragment：query 参与匹配，fragment 不参与
+        saveFlash(newRequest("/source"), "/ctx/show?tab=2#sec");
+
+        WebServerHttpRequest matching = newRequest("/show", params("tab", "2"));
+        FlashMapSupport.retrieveInputFlashMap(matching, newResponse());
+        assertEquals("hello", ModelContext.get(matching).get("msg"), "带 tab=2 的真实请求应命中该 flash");
+        assertNull(sessionAttrs.get(FlashMapSupport.SESSION_FLASH_MAP_KEY), "命中后必须消费掉，session 中不留副本");
+    }
+
+    @Test
+    void saveOutputFlashMap_queryBeforeFragment_requestWithoutThatParam_doesNotMatch() {
+        // 反面对照：query 里的参数仍然生效，fragment 被忽略不等于整条 flash 变成不限参数
+        saveFlash(newRequest("/source"), "/ctx/show?tab=2#sec");
+
+        WebServerHttpRequest other = newRequest("/show", params("tab", "1"));
+        FlashMapSupport.retrieveInputFlashMap(other, newResponse());
+        assertNull(FlashMapSupport.getInputFlashMap(other), "tab 不匹配时不得恢复 flash");
+        assertNotNull(sessionAttrs.get(FlashMapSupport.SESSION_FLASH_MAP_KEY), "未命中的 flash 必须留在 session 等下一次请求");
+    }
+
+    @Test
+    void twoRedirectsDifferingOnlyInFragment_areTreatedAsOneTarget() {
+        // fragment 对服务端不可见：只差 fragment 的两条 redirect 对应同一个请求，消费一条时另一条必须一并清掉
+        saveFlash(newRequest("/source"), "/ctx/show#a");
+        saveFlash(newRequest("/source"), "/ctx/show#b");
+
+        WebServerHttpRequest target = newRequest("/show");
+        FlashMapSupport.retrieveInputFlashMap(target, newResponse());
+        assertEquals("hello", ModelContext.get(target).get("msg"));
+        assertNull(sessionAttrs.get(FlashMapSupport.SESSION_FLASH_MAP_KEY), "等价副本必须一并清理，否则残留的会成为下一次请求的幽灵消息");
+    }
+
+    @Test
     void saveThenRetrieve_sameTargetPathDifferentParams_consumesOnlyTheMatchingFlash() {
         // 同一路径的两个 tab 各自 PRG：目标参数不同的 flash 不得串到对方页面
         saveFlash(newRequest("/source"), "/ctx/show?tab=1");

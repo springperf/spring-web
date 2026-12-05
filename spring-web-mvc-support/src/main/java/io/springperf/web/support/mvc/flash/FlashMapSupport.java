@@ -5,6 +5,7 @@ import io.springperf.web.http.RequestAttribute;
 import io.springperf.web.http.WebServerHttpRequest;
 import io.springperf.web.http.WebServerHttpResponse;
 import io.springperf.web.support.servlet.ServletAttribute;
+import io.springperf.web.util.WebUtils;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpSession;
 import org.springframework.http.HttpHeaders;
@@ -117,8 +118,8 @@ public final class FlashMapSupport {
     }
 
     /**
-     * 与 Spring {@code RequestContextUtils.saveOutputFlashMap} 对齐：调用方直接给出 Location 时，
-     * 以该参数为准，不再要求响应此时已是 3xx（原生 API 的调用时点可能早于视图写状态码）。
+     * 与 Spring {@code RequestContextUtils.saveOutputFlashMap} 对齐：调用方直接给出 Location 时， 以该参数为准，不再要求响应此时已是 3xx（原生 API
+     * 的调用时点可能早于视图写状态码）。
      */
     public static void saveOutputFlashMap(WebServerHttpRequest req, WebServerHttpResponse resp, String location) {
         RedirectAttributesModelMap attrs = req.getRequestContext().getAttribute(OUTPUT_FLASH_KEY);
@@ -264,7 +265,13 @@ public final class FlashMapSupport {
         return true;
     }
 
-    /** 两条 flash 是否指向同一目标；用于只清理重复提交产生的等价副本，不误删不同参数的并发 PRG 条目。 */
+    /**
+     * 两条 flash 是否指向同一目标；用于只清理重复提交产生的等价副本，不误删不同参数的并发 PRG 条目。
+     * <p>
+     * 注意 fragment 对服务端不可见：只差 fragment 的两条 redirect（如 {@code /show#a} 与 {@code /show#b}）在这里是同一目标，
+     * 先被消费的那条会把另一条一并清掉。这是刻意对齐 Spring 的行为——它们对应的本来就是同一个请求，留着只会成为幽灵消息。
+     * </p>
+     */
     private static boolean sameTarget(FlashMap left, FlashMap right) {
         return Objects.equals(left.getTargetPath(), right.getTargetPath())
                 && left.getTargetRequestParams().equals(right.getTargetRequestParams());
@@ -279,16 +286,14 @@ public final class FlashMapSupport {
      */
     private static MultiValueMap<String, String> queryParams(String location) {
         MultiValueMap<String, String> params = new LinkedMultiValueMap<>();
-        int q = location.indexOf('?');
-        if (q < 0) {
+        // fragment 内的 '?' 不是 query 起点：WebUtils.queryPart 先按 '#' 截断，否则 /target#sec?x=1 会把
+        // fragment 里的 x=1 误当成目标请求参数，导致 flash 与真实请求匹配不上而滞留到过期。
+        String query = WebUtils.queryPart(location);
+        if (query.isEmpty()) {
             return params;
         }
-        String query = location.substring(q + 1);
-        int hash = query.indexOf('#');
-        if (hash >= 0) {
-            query = query.substring(0, hash);
-        }
-        for (String pair : query.split("&")) {
+        // query 可能只有一个 '?'（Location 以 '?' 结尾）：substring(1) 得到空串，split 后由下面的 isEmpty 跳过。
+        for (String pair : query.substring(1).split("&")) {
             if (pair.isEmpty()) {
                 continue;
             }

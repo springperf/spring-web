@@ -389,7 +389,7 @@ public class ServletBridgeTestController {
      */
     @GetMapping("/async-complete-no-flush")
     public void asyncCompleteNoFlush(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        jakarta.servlet.AsyncContext asyncContext = request.startAsync();
+        javax.servlet.AsyncContext asyncContext = request.startAsync();
         response.getWriter().write("async-complete-body");
         asyncContext.complete();
     }
