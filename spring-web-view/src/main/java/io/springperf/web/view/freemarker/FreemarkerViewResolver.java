@@ -2,6 +2,7 @@ package io.springperf.web.view.freemarker;
 
 import freemarker.template.Configuration;
 import freemarker.template.Template;
+import freemarker.template.TemplateModel;
 import io.springperf.web.context.BaseWebComponent;
 import io.springperf.web.context.WebContext;
 import io.springperf.web.http.WebServerHttpRequest;
@@ -189,7 +190,12 @@ public class FreemarkerViewResolver extends BaseWebComponent implements ViewReso
             Charset charset = resp.getCharacterEncoding() != null ? resp.getCharacterEncoding()
                     : StandardCharsets.UTF_8;
             try (Writer writer = ViewBodyWriter.wrap(resp.getBody(), charset)) {
-                template.process(model, writer);
+                Object dataModel = model;
+                if (model != null && !(model instanceof TemplateModel)) {
+                    // 已是 TemplateHashModel 时直接传入，跳过 DefaultObjectWrapper -> DefaultMapAdapter 包装
+                    dataModel = new MapTemplateHashModel(model, template.getObjectWrapper());
+                }
+                template.process(dataModel, writer);
             }
         }
     }

@@ -161,6 +161,108 @@ class ThymeleafViewResolverTest {
     }
 
     @Test
+    void viewRender_modelSessionDelegateAndEngineLocals_allResolved() throws Exception {
+        org.thymeleaf.web.IWebSession session = new org.thymeleaf.web.IWebSession() {
+            private final Map<String, Object> attrs = Map.of(
+                    "user", "sessUser",
+                    "nullable", "sessNullable",
+                    "sessionOnly", "sessOnly");
+
+            @Override
+            public boolean exists() {
+                return true;
+            }
+
+            @Override
+            public boolean containsAttribute(String name) {
+                return attrs.containsKey(name);
+            }
+
+            @Override
+            public int getAttributeCount() {
+                return attrs.size();
+            }
+
+            @Override
+            public java.util.Set<String> getAllAttributeNames() {
+                return attrs.keySet();
+            }
+
+            @Override
+            public Map<String, Object> getAttributeMap() {
+                return attrs;
+            }
+
+            @Override
+            public Object getAttributeValue(String name) {
+                return attrs.get(name);
+            }
+
+            @Override
+            public void setAttributeValue(String name, Object value) {
+            }
+
+            @Override
+            public void removeAttribute(String name) {
+            }
+        };
+        io.springperf.web.view.WebExchangeProvider provider = new io.springperf.web.view.WebExchangeProvider() {
+            @Override
+            public boolean supports(WebServerHttpRequest request) {
+                return true;
+            }
+
+            @Override
+            public org.thymeleaf.web.IWebExchange createExchange(WebServerHttpRequest r, WebServerHttpResponse p) {
+                io.springperf.web.view.exchange.PerfWebExchange exchange =
+                        new io.springperf.web.view.exchange.PerfWebExchange(r, p) {
+                            @Override
+                            public org.thymeleaf.web.IWebSession getSession() {
+                                return session;
+                            }
+                        };
+                exchange.setAttributeValue("delegateOnly", "deleg");
+                return exchange;
+            }
+        };
+        when(webContext.getWebComponents(io.springperf.web.view.WebExchangeProvider.class))
+                .thenReturn(java.util.List.of(provider));
+        ThymeleafViewResolver resolver = buildResolver();
+        View view = resolver.resolveViewName("variables", Locale.US, mock(WebServerHttpRequest.class));
+        assertNotNull(view);
+
+        WebServerHttpRequest req = mock(WebServerHttpRequest.class);
+        when(req.getLocale()).thenReturn(Locale.US);
+        WebContext wc = mock(WebContext.class);
+        when(wc.getContextPath()).thenReturn("");
+        when(req.getWebContext()).thenReturn(wc);
+        WebServerHttpResponse resp = mock(WebServerHttpResponse.class);
+        when(resp.getCharacterEncoding()).thenReturn(StandardCharsets.UTF_8);
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        when(resp.getBody()).thenReturn(body);
+
+        Map<String, Object> model = new HashMap<>();
+        model.put("name", "Perf");
+        model.put("items", java.util.List.of("a", "b"));
+        model.put("nullable", null);
+        model.put("user", null);
+        view.render(model, req, resp);
+
+        String output = new String(body.toByteArray(), StandardCharsets.UTF_8);
+        assertTrue(output.contains("id=\"name\">Perf</div>"), "model 变量: " + output);
+        assertTrue(output.contains("id=\"each\">a</div>") && output.contains("id=\"each\">b</div>"),
+                "th:each 局部变量应正常渲染: " + output);
+        assertTrue(output.contains("id=\"local\">Perf-local</div>"), "th:with 局部变量应正常渲染: " + output);
+        assertTrue(output.contains(">null-ok<"), "model 显式 null 不得回退到 session: " + output);
+        assertTrue(output.contains(">user-null<"), "model 同名 null 应覆盖 session 的 user: " + output);
+        assertTrue(output.contains("id=\"sessionOnly\">sessOnly</div>"), "session 属性应作为变量暴露: " + output);
+        assertTrue(output.contains("id=\"delegateOnly\">deleg</div>"), "exchange 原属性应保留: " + output);
+        assertTrue(output.contains(">loop-var-cleared<"), "循环局部变量在离开作用域后应被清理: " + output);
+        assertFalse(output.contains("sessUser"), "被 model 显式 null 覆盖的 session 值不得泄漏: " + output);
+        assertFalse(output.contains("sessNullable"), "被 model 显式 null 覆盖的 session 值不得泄漏: " + output);
+    }
+
+    @Test
     void initWithWebContext_registersDefaultProviderWhenAbsent() {
         ThymeleafViewResolver resolver = new ThymeleafViewResolver();
         resolver.initWithWebContext(webContext);

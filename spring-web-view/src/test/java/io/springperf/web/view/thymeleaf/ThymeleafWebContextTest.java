@@ -11,6 +11,7 @@ import org.springframework.util.MultiValueMap;
 import org.thymeleaf.web.IWebApplication;
 import org.thymeleaf.web.IWebExchange;
 import org.thymeleaf.web.IWebRequest;
+import org.thymeleaf.web.IWebSession;
 
 import java.lang.reflect.Field;
 import java.net.URI;
@@ -51,6 +52,9 @@ class ThymeleafWebContextTest {
         params.add("a", "1");
         params.add("a", "2");
         when(req.getParameterMap()).thenReturn(params);
+        Map<String, String[]> paramArray = new HashMap<>();
+        paramArray.put("a", new String[] { "1", "2" });
+        when(req.getParameterMapArray()).thenReturn(paramArray);
     }
 
     private ThymeleafWebContext buildContext(Map<String, Object> model) {
@@ -143,14 +147,18 @@ class ThymeleafWebContextTest {
         ThymeleafWebContext ctx = buildContext(new HashMap<>());
         IWebExchange exchange = ctx.getExchange();
         assertFalse(exchange.containsAttribute("k"));
+        java.util.Set<String> names = exchange.getAllAttributeNames();
+        assertTrue(names.isEmpty());
         exchange.setAttributeValue("k", "v");
         assertTrue(exchange.containsAttribute("k"));
         assertEquals("v", exchange.getAttributeValue("k"));
         assertEquals(1, exchange.getAttributeCount());
+        assertTrue(names.contains("k"), "getAllAttributeNames 应返回随写入更新的活视图");
         assertTrue(exchange.getAllAttributeNames().contains("k"));
         assertTrue(exchange.getAttributeMap().containsKey("k"));
         exchange.removeAttribute("k");
         assertFalse(exchange.containsAttribute("k"));
+        assertFalse(names.contains("k"));
     }
 
     @Test
@@ -231,6 +239,66 @@ class ThymeleafWebContextTest {
         assertEquals("alice", ctx.getVariable("user"));
     }
 
+    @Test
+    void forRender_skipsVariableCopy_andExchangeExposesLayersWithOverlay() {
+        WebServerHttpResponse localResp = mock(WebServerHttpResponse.class);
+        Map<String, Object> model = new HashMap<>();
+        model.put("name", "fromModel");
+        model.put("nullable", null);
+
+        ThymeleafWebContext ctx = ThymeleafWebContext.forRender(model, Locale.US, req, localResp,
+                layeredProvider());
+        assertTrue(ctx.getVariableNames().isEmpty(),
+                "渲染上下文必须返回空变量名，跳过 StandardEngineContextFactory 的变量复制");
+
+        IWebExchange exchange = ctx.getExchange();
+        assertEquals("fromModel", exchange.getAttributeValue("name"), "model 优先于 delegate");
+        assertTrue(exchange.containsAttribute("nullable"));
+        assertNull(exchange.getAttributeValue("nullable"), "model 显式 null 必须覆盖 session 同名属性");
+        assertEquals("sessUser", exchange.getAttributeValue("user"), "session 属性应可读取");
+        assertEquals("sessOnly", exchange.getAttributeValue("sessionOnly"));
+        assertEquals("deleg", exchange.getAttributeValue("delegateOnly"), "仅 delegate 存在的属性应保留");
+        assertEquals(5, exchange.getAttributeCount());
+        assertEquals(java.util.Set.of("name", "nullable", "user", "sessionOnly", "delegateOnly"),
+                exchange.getAllAttributeNames());
+        Map<String, Object> all = exchange.getAttributeMap();
+        assertEquals("fromModel", all.get("name"));
+        assertTrue(all.containsKey("nullable"));
+
+        exchange.setAttributeValue("name", "overlay");
+        assertEquals("overlay", exchange.getAttributeValue("name"));
+        exchange.setAttributeValue("nullable", "nowSet");
+        assertEquals("nowSet", exchange.getAttributeValue("nullable"));
+        exchange.setAttributeValue("newNull", null);
+        assertTrue(exchange.containsAttribute("newNull"), "显式置 null 仍保留 key（与 PerfWebExchange 一致）");
+        assertNull(exchange.getAttributeValue("newNull"));
+
+        exchange.removeAttribute("name");
+        assertFalse(exchange.containsAttribute("name"));
+        assertNull(exchange.getAttributeValue("name"));
+        exchange.removeAttribute("delegateOnly");
+        assertFalse(exchange.containsAttribute("delegateOnly"));
+        assertEquals(java.util.Set.of("nullable", "user", "sessionOnly", "newNull"),
+                exchange.getAllAttributeNames());
+        assertEquals(4, exchange.getAttributeCount());
+    }
+
+    @Test
+    void forRender_forwardsNonAttributeExchangeMethods() {
+        WebServerHttpResponse localResp = mock(WebServerHttpResponse.class);
+        ThymeleafWebContext ctx = ThymeleafWebContext.forRender(new HashMap<>(), Locale.US, req, localResp,
+                sessionProvider());
+        IWebExchange exchange = ctx.getExchange();
+
+        assertNotNull(exchange.getRequest());
+        assertNotNull(exchange.getApplication());
+        assertEquals(Locale.US, exchange.getLocale());
+        assertEquals("UTF-8", exchange.getCharacterEncoding());
+        assertNotNull(exchange.getSession());
+        assertEquals("alice", exchange.getSession().getAttributeValue("user"));
+        assertEquals("/app/a", exchange.transformURL("/a"));
+    }
+
     /** 构造一个提供 user=alice 会话的 provider。 */
     private io.springperf.web.view.WebExchangeProvider sessionProvider() {
         return new io.springperf.web.view.WebExchangeProvider() {
@@ -285,6 +353,72 @@ class ThymeleafWebContextTest {
                         };
                     }
                 };
+            }
+        };
+    }
+
+    private io.springperf.web.view.WebExchangeProvider layeredProvider() {
+        return new io.springperf.web.view.WebExchangeProvider() {
+            @Override
+            public boolean supports(WebServerHttpRequest request) {
+                return true;
+            }
+
+            @Override
+            public IWebExchange createExchange(WebServerHttpRequest r, WebServerHttpResponse p) {
+                io.springperf.web.view.exchange.PerfWebExchange exchange =
+                        new io.springperf.web.view.exchange.PerfWebExchange(r, p) {
+                            @Override
+                            public IWebSession getSession() {
+                                return new IWebSession() {
+                                    private final Map<String, Object> attrs = Map.of(
+                                            "user", "sessUser",
+                                            "nullable", "sessNullable",
+                                            "sessionOnly", "sessOnly");
+
+                                    @Override
+                                    public boolean exists() {
+                                        return true;
+                                    }
+
+                                    @Override
+                                    public boolean containsAttribute(String name) {
+                                        return attrs.containsKey(name);
+                                    }
+
+                                    @Override
+                                    public int getAttributeCount() {
+                                        return attrs.size();
+                                    }
+
+                                    @Override
+                                    public java.util.Set<String> getAllAttributeNames() {
+                                        return attrs.keySet();
+                                    }
+
+                                    @Override
+                                    public Map<String, Object> getAttributeMap() {
+                                        return attrs;
+                                    }
+
+                                    @Override
+                                    public Object getAttributeValue(String name) {
+                                        return attrs.get(name);
+                                    }
+
+                                    @Override
+                                    public void setAttributeValue(String name, Object value) {
+                                    }
+
+                                    @Override
+                                    public void removeAttribute(String name) {
+                                    }
+                                };
+                            }
+                        };
+                exchange.setAttributeValue("name", "delegateName");
+                exchange.setAttributeValue("delegateOnly", "deleg");
+                return exchange;
             }
         };
     }

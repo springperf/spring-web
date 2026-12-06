@@ -21,6 +21,8 @@ import java.util.Set;
  */
 public class PerfWebRequest implements IWebRequest {
 
+    private static final String[] EMPTY_STRING_ARRAY = new String[0];
+
     protected final WebServerHttpRequest nativeReq;
     protected final String contextPath;
 
@@ -102,7 +104,7 @@ public class PerfWebRequest implements IWebRequest {
     @Override
     public String[] getHeaderValues(String name) {
         List<String> values = nativeReq.getHeaders().get(name);
-        return values != null ? values.toArray(new String[0]) : new String[0];
+        return values != null ? values.toArray(new String[0]) : EMPTY_STRING_ARRAY;
     }
 
     @Override
@@ -122,18 +124,25 @@ public class PerfWebRequest implements IWebRequest {
 
     @Override
     public Map<String, String[]> getParameterMap() {
+        Map<String, String[]> cached = nativeReq.getParameterMapArray();
+        if (cached != null) {
+            // 与 PerfHttpServletRequest 对齐：复用请求级缓存的不可修改 Map 及其值数组，避免每视图复制
+            return cached;
+        }
         Map<String, String[]> map = new HashMap<>();
         for (Map.Entry<String, List<String>> entry : nativeReq.getParameterMap().entrySet()) {
             List<String> values = entry.getValue();
-            map.put(entry.getKey(), values != null ? values.toArray(new String[0]) : new String[0]);
+            map.put(entry.getKey(), values != null ? values.toArray(new String[0]) : EMPTY_STRING_ARRAY);
         }
         return map;
     }
 
     @Override
     public String[] getParameterValues(String name) {
+        // 不能惰性构建 getParameterMapArray()（会为全部参数建 HashMap + 值数组）：冷请求单参数访问实测
+        // +114B/op、约 +1.8% CPU，故此处保留按需复制单参数值，仅缺失值复用共享空数组。
         List<String> values = nativeReq.getParameterMap().get(name);
-        return values != null ? values.toArray(new String[0]) : new String[0];
+        return values != null ? values.toArray(new String[0]) : EMPTY_STRING_ARRAY;
     }
 
     @Override

@@ -26,7 +26,9 @@ public class PerfWebExchange implements IWebExchange {
     protected final IWebRequest request;
     protected final IWebApplication application;
     protected final String contextPath;
-    protected final Map<String, Object> exchangeAttrs = new HashMap<>();
+    /** 懒创建：视图链路常只读变量，不读写 exchange 属性时省去每请求的 Map + 只读视图包装。 */
+    protected Map<String, Object> exchangeAttrs;
+    private Set<String> allAttributeNamesView;
     protected final WebServerHttpRequest nativeReq;
 
     public PerfWebExchange(WebServerHttpRequest req, WebServerHttpResponse resp) {
@@ -71,44 +73,55 @@ public class PerfWebExchange implements IWebExchange {
         return nativeReq.getCharacterEncoding() != null ? nativeReq.getCharacterEncoding().name() : "UTF-8";
     }
 
+    private Map<String, Object> attributes() {
+        if (exchangeAttrs == null) {
+            exchangeAttrs = new HashMap<>(4);
+            allAttributeNamesView = java.util.Collections.unmodifiableSet(exchangeAttrs.keySet());
+        }
+        return exchangeAttrs;
+    }
+
     @Override
     public boolean containsAttribute(String name) {
-        return exchangeAttrs.containsKey(name);
+        return exchangeAttrs != null && exchangeAttrs.containsKey(name);
     }
 
     @Override
     public int getAttributeCount() {
-        return exchangeAttrs.size();
+        return exchangeAttrs != null ? exchangeAttrs.size() : 0;
     }
 
     /**
      * 只读视图缓存：{@code keySet()} 是活视图，包装它不影响后续写入的可见性， 但视图渲染路径会反复调用，逐次新建包装属白扔。
      */
-    private final Set<String> allAttributeNamesView = java.util.Collections.unmodifiableSet(exchangeAttrs.keySet());
-
     @Override
     public Set<String> getAllAttributeNames() {
+        if (allAttributeNamesView == null) {
+            attributes();
+        }
         return allAttributeNamesView;
     }
 
     @Override
     public Map<String, Object> getAttributeMap() {
-        return exchangeAttrs;
+        return attributes();
     }
 
     @Override
     public Object getAttributeValue(String name) {
-        return exchangeAttrs.get(name);
+        return exchangeAttrs != null ? exchangeAttrs.get(name) : null;
     }
 
     @Override
     public void setAttributeValue(String name, Object value) {
-        exchangeAttrs.put(name, value);
+        attributes().put(name, value);
     }
 
     @Override
     public void removeAttribute(String name) {
-        exchangeAttrs.remove(name);
+        if (exchangeAttrs != null) {
+            exchangeAttrs.remove(name);
+        }
     }
 
     @Override
