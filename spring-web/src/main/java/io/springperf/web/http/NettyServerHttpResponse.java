@@ -34,6 +34,10 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 public class NettyServerHttpResponse extends BaseWebServerHttpResponse {
 
+    /** 复用无校验 HttpHeadersFactory：避免每次响应构造都经 DefaultHttpHeadersFactory 新建工厂对象。 */
+    private static final HttpHeadersFactory DEFAULT_HEADERS_FACTORY = DefaultHttpHeadersFactory.headersFactory()
+            .withValidation(false);
+
     public static final ChannelFutureListener LOG_ERROR_ON_FAILURE = (future) -> {
         if (future.isSuccess()) {
             return;
@@ -70,7 +74,8 @@ public class NettyServerHttpResponse extends BaseWebServerHttpResponse {
 
     public NettyServerHttpResponse(WebContext webContext, ChannelHandlerContext ctx, boolean keepAlive,
             ResponseLimitConfig responseLimitConfig, long requestContentLength) {
-        this(webContext, ctx, keepAlive, responseLimitConfig, requestContentLength, new DefaultHttpHeaders(false));
+        this(webContext, ctx, keepAlive, responseLimitConfig, requestContentLength,
+                DEFAULT_HEADERS_FACTORY.newHeaders());
     }
 
     private NettyServerHttpResponse(WebContext webContext, ChannelHandlerContext ctx, boolean keepAlive,
@@ -168,7 +173,7 @@ public class NettyServerHttpResponse extends BaseWebServerHttpResponse {
                 // 不泄漏池内存、也不在异常处理路径上二次抛异常。
                 log.error(
                         "write-after-exchange-finished ignored: status={}, streaming={}, streamCompleted={}, channelActive={}",
-                        status.value(), streaming.get(), streamCompleted.get(), channelActive());
+                        status.value(), isStreaming(), isStreamCompleted(), channelActive());
                 buf = io.netty.buffer.Unpooled.buffer(256);
             } else {
                 buf = ctx.alloc().buffer(256);
@@ -181,7 +186,7 @@ public class NettyServerHttpResponse extends BaseWebServerHttpResponse {
     private boolean exchangeFinished() {
         // 判据缺失（单元测试替身 ctx 无 channel()）时按「未结束」处理：本守卫只用于抑制
         // 「肯定写不出去」的分配，不应因判据不可得而抛 NPE 改变原行为。
-        return streamCompleted.get() || !channelActive();
+        return isStreamCompleted() || !channelActive();
     }
 
     /** 当前通道是否仍可写出；通道不可得（替身/已脱离管线）时按可用处理，避免误抑制。 */
@@ -269,7 +274,7 @@ public class NettyServerHttpResponse extends BaseWebServerHttpResponse {
     public void flushChunked() throws IOException {
         // 同 flush()：先让 Writer 缓冲落入响应体，再决定本次要发出的内容帧
         runBeforeCommitOnce();
-        if (streaming.get()) {
+        if (isStreaming()) {
             writePendingContentFrame(false);
             return;
         }
@@ -294,7 +299,7 @@ public class NettyServerHttpResponse extends BaseWebServerHttpResponse {
             addRespEventListener(ctx.writeAndFlush(headersOnly), true);
             return;
         }
-        streaming.set(true);
+        markStreaming();
         if (http10) {
             // HTTP/1.0：chunked 分帧在 1.0 中不存在，1.0 客户端会把分块标记当 body 收下。
             // 对齐 Tomcat：退化为 close-delimited——响应头不带 Content-Length/Transfer-Encoding，
@@ -334,7 +339,7 @@ public class NettyServerHttpResponse extends BaseWebServerHttpResponse {
      */
     @Override
     public void endStream() {
-        if (!streaming.get() || !streamCompleted.compareAndSet(false, true)) {
+        if (!isStreaming() || !markStreamCompleted()) {
             return;
         }
         try {
