@@ -69,6 +69,12 @@ public class BeetlViewResolver extends BaseWebComponent implements ViewResolver 
             }
             ClasspathResourceLoader loader = new ClasspathResourceLoader(classLoader);
             this.groupTemplate = new GroupTemplate(loader, conf, classLoader);
+            if (cacheable) {
+                // Beetl 默认 RESOURCE.autoCheck=TRUE，每次 getTemplate 都会调用 Resource#isModified（ClasspathResource
+                // 即 File.lastModified 文件 stat，JFR 实测占 Beetl 渲染 CPU 90%+）。缓存开启时与 Thymeleaf/FreeMarker
+                // 一样通过 invalidateCache() 显式刷新；cache=false 时保留自动检查以支持开发期热改。
+                loader.setAutoCheck(false);
+            }
         } catch (Exception e) {
             throw new IllegalStateException("Failed to initialize Beetl template engine", e);
         }
@@ -126,7 +132,6 @@ public class BeetlViewResolver extends BaseWebComponent implements ViewResolver 
                     : StandardCharsets.UTF_8;
             try (Writer writer = ViewBodyWriter.wrap(resp.getBody(), charset)) {
                 template.renderTo(writer);
-                writer.flush();
             }
         }
     }

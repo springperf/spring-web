@@ -9,6 +9,12 @@ import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -179,6 +185,96 @@ class ViewBodyWriterTest {
         assertThrows(IllegalArgumentException.class,
                 () -> new ViewBodyWriter(new ByteArrayOutputStream(), StandardCharsets.UTF_8, 1));
         assertThrows(NullPointerException.class, () -> new ViewBodyWriter(null, StandardCharsets.UTF_8, 4));
+    }
+
+    @Test
+    void wrap_sequentialCharsets_reuseScratchWithoutStateLeak() throws IOException {
+        Charset[] charsets = { StandardCharsets.UTF_8, UTF_16BE, GBK, ISO_8859_1, StandardCharsets.UTF_8 };
+        for (Charset charset : charsets) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            try (Writer writer = ViewBodyWriter.wrap(out, charset)) {
+                writer.write(SAMPLE);
+            }
+            assertArrayEquals(SAMPLE.getBytes(charset), out.toByteArray(), "charset=" + charset.name());
+        }
+    }
+
+    @Test
+    void wrap_reusedScratch_isCleanAfterPendingSurrogateFlush() throws IOException {
+        ByteArrayOutputStream first = new ByteArrayOutputStream();
+        try (Writer writer = ViewBodyWriter.wrap(first, StandardCharsets.UTF_8)) {
+            writer.write("a\ud83d");
+            writer.flush();
+        }
+        assertEquals("a?", first.toString(StandardCharsets.UTF_8), "孤立代理项应按 REPLACE 输出");
+
+        ByteArrayOutputStream second = new ByteArrayOutputStream();
+        try (Writer writer = ViewBodyWriter.wrap(second, StandardCharsets.UTF_8)) {
+            writer.write("next 😀");
+        }
+        assertEquals("next 😀", second.toString(StandardCharsets.UTF_8), "复用时编码器与暂存区状态必须清空");
+    }
+
+    @Test
+    void wrap_nestedWriter_doesNotShareScratch() throws IOException {
+        ByteArrayOutputStream outerOut = new ByteArrayOutputStream();
+        ByteArrayOutputStream innerOut = new ByteArrayOutputStream();
+        Writer outer = ViewBodyWriter.wrap(outerOut, StandardCharsets.UTF_8);
+        outer.write("outer-");
+        Writer inner = ViewBodyWriter.wrap(innerOut, StandardCharsets.UTF_8);
+        inner.write("inner😀");
+        inner.close();
+        outer.write("end");
+        outer.close();
+
+        assertEquals("outer-end", outerOut.toString(StandardCharsets.UTF_8));
+        assertEquals("inner😀", innerOut.toString(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void wrap_writeAfterClose_doesNotCorruptNextReusedWriter() throws IOException {
+        Writer first = ViewBodyWriter.wrap(new ByteArrayOutputStream(), StandardCharsets.UTF_8);
+        first.write("first");
+        first.close();
+
+        ByteArrayOutputStream secondOut = new ByteArrayOutputStream();
+        Writer second = ViewBodyWriter.wrap(secondOut, StandardCharsets.UTF_8);
+        second.write("second-");
+        assertThrows(IOException.class, () -> first.write("stale"));
+        second.write("done");
+        second.close();
+
+        assertEquals("second-done", secondOut.toString(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void wrap_concurrentThreads_produceIsolatedOutput() throws Exception {
+        int threads = 4;
+        int iterations = 100;
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        try {
+            List<Future<String>> futures = new ArrayList<>();
+            for (int t = 0; t < threads; t++) {
+                String expected = "线程" + t + "-😀-" + SAMPLE;
+                futures.add(pool.submit(() -> {
+                    for (int i = 0; i < iterations; i++) {
+                        ByteArrayOutputStream out = new ByteArrayOutputStream();
+                        try (Writer writer = ViewBodyWriter.wrap(out, StandardCharsets.UTF_8)) {
+                            writer.write(expected);
+                            writer.flush();
+                            writer.write(expected);
+                        }
+                        assertEquals(expected + expected, out.toString(StandardCharsets.UTF_8));
+                    }
+                    return expected;
+                }));
+            }
+            for (Future<String> future : futures) {
+                future.get(5, TimeUnit.SECONDS);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     /** 用指定块大小写入，{@code chunk} 为 0 表示整串一次写入。 */

@@ -76,6 +76,34 @@ class ViewResolverRegistryTest {
     }
 
     @Test
+    void registerMediaTypeSuffix_replacesExistingSuffixAndPreservesRegistrationOrder() throws Exception {
+        registry.registerMediaTypeSuffix(MediaType.APPLICATION_JSON, "json");
+        registry.registerMediaTypeSuffix(MediaType.APPLICATION_XML, "xml");
+        registry.registerMediaTypeSuffix(MediaType.APPLICATION_JSON, "jsn");
+        ViewResolver resolver = enabledResolver("replacedSuffixResolver");
+        registry.registerWebComponent(resolver);
+        registry.initWithWebContext(webContext);
+        registry.initComponentPhase1();
+
+        WebServerHttpRequest req = mockReq();
+        HttpHeaders headers = new HttpHeaders();
+        headers.setAccept(MediaType.parseMediaTypes("application/xml;q=0.9,application/json;q=0.8"));
+        when(req.getHeaders()).thenReturn(headers);
+        when(resolver.resolveViewName(eq("home.xml"), any(Locale.class), eq(req))).thenReturn(null);
+        View jsonView = mock(View.class);
+        when(resolver.resolveViewName(eq("home.jsn"), any(Locale.class), eq(req))).thenReturn(jsonView);
+
+        View resolved = registry.resolve("home", req);
+
+        assertNotNull(resolved);
+        assertEquals("application/json", resolved.getContentType());
+        InOrder order = inOrder(resolver);
+        order.verify(resolver).resolveViewName(eq("home.xml"), any(Locale.class), eq(req));
+        order.verify(resolver).resolveViewName(eq("home.jsn"), any(Locale.class), eq(req));
+        verify(resolver, never()).resolveViewName(eq("home.json"), any(), any());
+    }
+
+    @Test
     void resolve_noResolvers_returnsNull() {
         assertNull(registry.resolve("home", mock(WebServerHttpRequest.class)));
     }
@@ -204,6 +232,32 @@ class ViewResolverRegistryTest {
 
         assertSame(htmlView, registry.resolve("home", req), "q=0 表示客户端明确拒绝该表示");
         verify(resolver, never()).resolveViewName(eq("home.json"), any(), any());
+    }
+
+    @Test
+    void resolve_equalPriorityCandidates_preserveSuffixRegistrationOrder() throws Exception {
+        registry.registerMediaTypeSuffix(MediaType.APPLICATION_JSON, "json");
+        registry.registerMediaTypeSuffix(MediaType.parseMediaType("application/*"), "alt");
+        ViewResolver resolver = enabledResolver("tieResolver");
+        registry.registerWebComponent(resolver);
+        registry.initWithWebContext(webContext);
+        registry.initComponentPhase1();
+
+        WebServerHttpRequest req = mockReq();
+        HttpHeaders headers = new HttpHeaders();
+        headers.setAccept(MediaType.parseMediaTypes("application/json"));
+        when(req.getHeaders()).thenReturn(headers);
+        when(resolver.resolveViewName(eq("home.json"), any(Locale.class), eq(req))).thenReturn(null);
+        View altView = mock(View.class);
+        when(resolver.resolveViewName(eq("home.alt"), any(Locale.class), eq(req))).thenReturn(altView);
+
+        View resolved = registry.resolve("home", req);
+
+        assertNotNull(resolved);
+        assertEquals("application/*", resolved.getContentType());
+        InOrder order = inOrder(resolver);
+        order.verify(resolver).resolveViewName(eq("home.json"), any(Locale.class), eq(req));
+        order.verify(resolver).resolveViewName(eq("home.alt"), any(Locale.class), eq(req));
     }
 
     @Test

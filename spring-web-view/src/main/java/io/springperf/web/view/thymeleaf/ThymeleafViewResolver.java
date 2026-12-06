@@ -174,7 +174,6 @@ public class ThymeleafViewResolver extends BaseWebComponent implements ViewResol
                     : StandardCharsets.UTF_8;
             try (Writer writer = ViewBodyWriter.wrap(resp.getBody(), charset)) {
                 engine.process(viewName, context, writer);
-                writer.flush();
             }
         }
     }
