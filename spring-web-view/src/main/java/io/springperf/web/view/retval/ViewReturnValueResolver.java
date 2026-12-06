@@ -36,6 +36,14 @@ public class ViewReturnValueResolver extends BaseWebComponent implements ReturnV
     /** Content-Type 由自定义 View 提供时可能来自外部输入，缓存设上限，超限整体清空。 */
     private static final int MAX_MEDIA_TYPE_CACHE_SIZE = 64;
     private static final ConcurrentMap<String, MediaType> MEDIA_TYPE_CACHE = new ConcurrentHashMap<>();
+    /** 默认 text/html Content-Type 缓存（UTF-8 预热）：Thymeleaf/Beetl 每渲染避免重新拼接 charset 字符串。 */
+    private static final int MAX_DEFAULT_CONTENT_TYPE_CACHE_SIZE = 8;
+    private static final String DEFAULT_HTML_CONTENT_TYPE_UTF8 = "text/html;charset=UTF-8";
+    private static final ConcurrentMap<Charset, String> DEFAULT_HTML_CONTENT_TYPE_CACHE = new ConcurrentHashMap<>();
+    static {
+        DEFAULT_HTML_CONTENT_TYPE_CACHE.put(StandardCharsets.UTF_8, DEFAULT_HTML_CONTENT_TYPE_UTF8);
+    }
+
     /** redirect: / forward: 目标通常稳定但可能含动态路径，缓存设上限。 */
     private static final int MAX_SPECIAL_VIEW_CACHE_SIZE = 256;
 
@@ -151,7 +159,7 @@ public class ViewReturnValueResolver extends BaseWebComponent implements ReturnV
         if (contentType == null || contentType.isEmpty()) {
             Charset charset = resp.getCharacterEncoding() != null ? resp.getCharacterEncoding()
                     : StandardCharsets.UTF_8;
-            contentType = "text/html;charset=" + charset.name();
+            contentType = defaultHtmlContentType(charset);
         } else {
             Charset charset = parseContentType(contentType).getCharset();
             if (charset != null) {
@@ -165,6 +173,24 @@ public class ViewReturnValueResolver extends BaseWebComponent implements ReturnV
             }
         }
         headers.set(HttpHeaders.CONTENT_TYPE, contentType);
+    }
+
+    /**
+     * 默认 text/html Content-Type：按 Charset 缓存，避免 Thymeleaf/Beetl（未配置 Content-Type）每渲染
+     * 拼接 {@code "text/html;charset=" + charset.name()} 的 String/byte[] 分配。缓存设小上限防任意 Charset 膨胀。
+     */
+    private static String defaultHtmlContentType(Charset charset) {
+        String cached = DEFAULT_HTML_CONTENT_TYPE_CACHE.get(charset);
+        if (cached != null) {
+            return cached;
+        }
+        String created = "text/html;charset=" + charset.name();
+        if (DEFAULT_HTML_CONTENT_TYPE_CACHE.size() >= MAX_DEFAULT_CONTENT_TYPE_CACHE_SIZE) {
+            DEFAULT_HTML_CONTENT_TYPE_CACHE.clear();
+            DEFAULT_HTML_CONTENT_TYPE_CACHE.put(StandardCharsets.UTF_8, DEFAULT_HTML_CONTENT_TYPE_UTF8);
+        }
+        String existing = DEFAULT_HTML_CONTENT_TYPE_CACHE.putIfAbsent(charset, created);
+        return existing != null ? existing : created;
     }
 
     /**

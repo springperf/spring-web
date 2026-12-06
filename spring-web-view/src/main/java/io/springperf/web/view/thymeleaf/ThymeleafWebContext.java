@@ -6,10 +6,15 @@ import io.springperf.web.view.DefaultWebExchangeProvider;
 import io.springperf.web.view.WebExchangeProvider;
 import org.thymeleaf.context.IContext;
 import org.thymeleaf.context.IWebContext;
+import org.thymeleaf.web.IWebApplication;
 import org.thymeleaf.web.IWebExchange;
+import org.thymeleaf.web.IWebRequest;
 import org.thymeleaf.web.IWebSession;
 
+import java.security.Principal;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Map;
@@ -28,6 +33,8 @@ public class ThymeleafWebContext implements IWebContext {
 
     private final IContext delegate;
     private final IWebExchange exchange;
+    /** 渲染专用模式：变量名集合返回空，让引擎跳过 model 复制，由 exchange 按需暴露 model/session。 */
+    private final boolean variablesViaExchange;
 
     /**
      * 使用默认 provider（纯框架，session / principal 为 {@code null}）。
@@ -43,9 +50,30 @@ public class ThymeleafWebContext implements IWebContext {
 
     public ThymeleafWebContext(Map<String, ?> model, Locale locale, WebServerHttpRequest req,
             WebServerHttpResponse resp, WebExchangeProvider provider) {
+        this(model, locale, req, resp, provider, false);
+    }
+
+    /**
+     * 渲染专用上下文：{@link IContext#getVariableNames()} 返回空集，使
+     * {@code StandardEngineContextFactory} 不再把 model/session 复制进 LinkedHashMap 与 exchange；模板变量由
+     * {@link ModelBackedWebExchange} 直接按层读取（overlay &gt; model &gt; session &gt; 原 exchange）。
+     */
+    static ThymeleafWebContext forRender(Map<String, ?> model, Locale locale, WebServerHttpRequest req,
+            WebServerHttpResponse resp, WebExchangeProvider provider) {
+        return new ThymeleafWebContext(model, locale, req, resp, provider, true);
+    }
+
+    private ThymeleafWebContext(Map<String, ?> model, Locale locale, WebServerHttpRequest req,
+            WebServerHttpResponse resp, WebExchangeProvider provider, boolean variablesViaExchange) {
         WebExchangeProvider p = provider != null ? provider : new DefaultWebExchangeProvider();
-        this.exchange = p.createExchange(req, resp);
-        this.delegate = new ThymeleafCoreContext(locale, model, this.exchange);
+        IWebExchange baseExchange = p.createExchange(req, resp);
+        IWebSession session = baseExchange != null ? baseExchange.getSession() : null;
+        boolean hasSessionAttributes = session != null && session.exists() && session.getAttributeCount() > 0;
+        this.delegate = new ThymeleafCoreContext(locale, model, session, hasSessionAttributes);
+        this.variablesViaExchange = variablesViaExchange;
+        this.exchange = variablesViaExchange && baseExchange != null
+                ? new ModelBackedWebExchange(baseExchange, model, session, hasSessionAttributes)
+                : baseExchange;
     }
 
     @Override
@@ -65,7 +93,7 @@ public class ThymeleafWebContext implements IWebContext {
 
     @Override
     public Set<String> getVariableNames() {
-        return delegate.getVariableNames();
+        return variablesViaExchange ? Collections.emptySet() : delegate.getVariableNames();
     }
 
     @Override
@@ -79,13 +107,11 @@ public class ThymeleafWebContext implements IWebContext {
         private final IWebSession session;
         private final boolean hasSessionAttributes;
 
-        ThymeleafCoreContext(Locale locale, Map<String, ?> model, IWebExchange exchange) {
+        ThymeleafCoreContext(Locale locale, Map<String, ?> model, IWebSession session, boolean hasSessionAttributes) {
             this.locale = locale != null ? locale : Locale.getDefault();
             this.model = model;
-            IWebSession currentSession = exchange != null ? exchange.getSession() : null;
-            this.session = currentSession;
-            this.hasSessionAttributes = currentSession != null && currentSession.exists()
-                    && currentSession.getAttributeCount() > 0;
+            this.session = session;
+            this.hasSessionAttributes = hasSessionAttributes;
         }
 
         /**
@@ -131,6 +157,162 @@ public class ThymeleafWebContext implements IWebContext {
                 }
             }
             return hasSessionAttributes ? session.getAttributeValue(name) : null;
+        }
+    }
+
+    /**
+     * 以 model/session 为只读下层、引擎写入为覆盖层的 {@link IWebExchange}：
+     * 引擎读取变量无需复制整张 map；写入（如 {@code th:with}/迭代变量）落到按需创建的 overlay。
+     */
+    private static final class ModelBackedWebExchange implements IWebExchange {
+
+        private final IWebExchange delegate;
+        private final Map<String, ?> model;
+        private final IWebSession session;
+        private final boolean hasSessionAttributes;
+        private Map<String, Object> overlay;
+        /** 显式 removeAttribute 的墓碑：取值为 null 且 containsAttribute 为 false。 */
+        private static final Object REMOVED = new Object();
+
+        ModelBackedWebExchange(IWebExchange delegate, Map<String, ?> model, IWebSession session,
+                boolean hasSessionAttributes) {
+            this.delegate = delegate;
+            this.model = model;
+            this.session = session;
+            this.hasSessionAttributes = hasSessionAttributes;
+        }
+
+        @Override
+        public IWebRequest getRequest() {
+            return delegate.getRequest();
+        }
+
+        @Override
+        public IWebSession getSession() {
+            return delegate.getSession();
+        }
+
+        @Override
+        public IWebApplication getApplication() {
+            return delegate.getApplication();
+        }
+
+        @Override
+        public boolean hasSession() {
+            return delegate.hasSession();
+        }
+
+        @Override
+        public Principal getPrincipal() {
+            return delegate.getPrincipal();
+        }
+
+        @Override
+        public Locale getLocale() {
+            return delegate.getLocale();
+        }
+
+        @Override
+        public String getContentType() {
+            return delegate.getContentType();
+        }
+
+        @Override
+        public String getCharacterEncoding() {
+            return delegate.getCharacterEncoding();
+        }
+
+        @Override
+        public boolean containsAttribute(String name) {
+            if (overlay != null && overlay.containsKey(name)) {
+                return overlay.get(name) != REMOVED;
+            }
+            if (model != null && model.containsKey(name)) {
+                return true;
+            }
+            if (hasSessionAttributes && session.containsAttribute(name)) {
+                return true;
+            }
+            return delegate.containsAttribute(name);
+        }
+
+        @Override
+        public int getAttributeCount() {
+            return getAllAttributeNames().size();
+        }
+
+        @Override
+        public Set<String> getAllAttributeNames() {
+            if (overlay == null && !hasSessionAttributes && (model == null || model.isEmpty())) {
+                return delegate.getAllAttributeNames();
+            }
+            Set<String> names = new LinkedHashSet<>();
+            names.addAll(delegate.getAllAttributeNames());
+            if (model != null) {
+                names.addAll(model.keySet());
+            }
+            if (hasSessionAttributes) {
+                names.addAll(session.getAllAttributeNames());
+            }
+            if (overlay != null) {
+                for (Map.Entry<String, Object> entry : overlay.entrySet()) {
+                    if (entry.getValue() == REMOVED) {
+                        names.remove(entry.getKey());
+                    } else {
+                        names.add(entry.getKey());
+                    }
+                }
+            }
+            return names;
+        }
+
+        @Override
+        public Map<String, Object> getAttributeMap() {
+            Map<String, Object> map = new LinkedHashMap<>();
+            for (String name : getAllAttributeNames()) {
+                map.put(name, getAttributeValue(name));
+            }
+            return map;
+        }
+
+        @Override
+        public Object getAttributeValue(String name) {
+            if (overlay != null && overlay.containsKey(name)) {
+                Object value = overlay.get(name);
+                return value == REMOVED ? null : value;
+            }
+            if (model != null) {
+                Object value = model.get(name);
+                // model 显式置 null 时仍优先于 session/delegate
+                if (value != null || model.containsKey(name)) {
+                    return value;
+                }
+            }
+            if (hasSessionAttributes && session.containsAttribute(name)) {
+                return session.getAttributeValue(name);
+            }
+            return delegate.getAttributeValue(name);
+        }
+
+        @Override
+        public void setAttributeValue(String name, Object value) {
+            if (overlay == null) {
+                overlay = new HashMap<>(4);
+            }
+            overlay.put(name, value);
+        }
+
+        @Override
+        public void removeAttribute(String name) {
+            if (overlay == null) {
+                overlay = new HashMap<>(4);
+            }
+            overlay.put(name, REMOVED);
+        }
+
+        @Override
+        public String transformURL(String url) {
+            return delegate.transformURL(url);
         }
     }
 }

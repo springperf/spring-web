@@ -6,11 +6,13 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.util.LinkedMultiValueMap;
 
 import java.net.URI;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -82,6 +84,45 @@ class PerfWebRequestTest {
         PerfWebRequest request = new PerfWebRequest(nativeReq, "");
         assertFalse(request.containsParameter("missing"));
         assertArrayEquals(new String[0], request.getParameterValues("missing"));
+    }
+
+    @Test
+    void getParameterMap_reusesCachedArrayMapFromNativeRequest() {
+        WebServerHttpRequest nativeReq = mock(WebServerHttpRequest.class);
+        String[] values = { "1", "2" };
+        Map<String, String[]> cached = java.util.Collections.singletonMap("a", values);
+        when(nativeReq.getParameterMapArray()).thenReturn(cached);
+        PerfWebRequest request = new PerfWebRequest(nativeReq, "");
+
+        assertSame(cached, request.getParameterMap(), "应直接复用请求级缓存的参数 Map");
+    }
+
+    @Test
+    void getParameterValues_copiesRequestedParameterWithoutBuildingArrayMap() {
+        WebServerHttpRequest nativeReq = mock(WebServerHttpRequest.class);
+        LinkedMultiValueMap<String, String> parameters = new LinkedMultiValueMap<>();
+        parameters.add("a", "1");
+        parameters.add("a", "2");
+        when(nativeReq.getParameterMap()).thenReturn(parameters);
+        PerfWebRequest request = new PerfWebRequest(nativeReq, "");
+
+        assertArrayEquals(new String[] { "1", "2" }, request.getParameterValues("a"));
+        assertArrayEquals(new String[0], request.getParameterValues("missing"));
+        org.mockito.Mockito.verify(nativeReq, org.mockito.Mockito.never()).getParameterMapArray();
+    }
+
+    @Test
+    void getParameterMap_fallsBackToParameterMapCopyWhenArrayMapUnavailable() {
+        WebServerHttpRequest nativeReq = mock(WebServerHttpRequest.class);
+        LinkedMultiValueMap<String, String> parameters = new LinkedMultiValueMap<>();
+        parameters.add("a", "1");
+        parameters.add("a", "2");
+        when(nativeReq.getParameterMapArray()).thenReturn(null);
+        when(nativeReq.getParameterMap()).thenReturn(parameters);
+        PerfWebRequest request = new PerfWebRequest(nativeReq, "");
+
+        assertEquals(1, request.getParameterMap().size());
+        assertArrayEquals(new String[] { "1", "2" }, request.getParameterMap().get("a"));
     }
 
     @Test

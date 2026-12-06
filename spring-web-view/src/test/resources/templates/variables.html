@@ -1,0 +1,10 @@
+<html><body>
+<div id="name" th:text="${name}">name</div>
+<div id="each" th:each="item : ${items}" th:text="${item}">item</div>
+<div id="local" th:with="computed=${name + '-local'}" th:text="${computed}">local</div>
+<div id="nullable" th:if="${nullable == null}">null-ok</div>
+<div id="user" th:if="${user == null}">user-null</div>
+<div id="sessionOnly" th:text="${sessionOnly}">session</div>
+<div id="delegateOnly" th:text="${delegateOnly}">delegate</div>
+<div id="afterLoop" th:if="${item == null}">loop-var-cleared</div>
+</body></html>

@@ -169,7 +169,7 @@ public class ThymeleafViewResolver extends BaseWebComponent implements ViewResol
                 throws Exception {
             Locale locale = req.getLocale();
             WebExchangeProvider provider = resolver.selectProvider(req);
-            ThymeleafWebContext context = new ThymeleafWebContext(model, locale, req, resp, provider);
+            ThymeleafWebContext context = ThymeleafWebContext.forRender(model, locale, req, resp, provider);
             Charset charset = resp.getCharacterEncoding() != null ? resp.getCharacterEncoding()
                     : StandardCharsets.UTF_8;
             try (Writer writer = ViewBodyWriter.wrap(resp.getBody(), charset)) {
