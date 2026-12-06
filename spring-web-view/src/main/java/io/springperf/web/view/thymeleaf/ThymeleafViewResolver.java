@@ -186,7 +186,6 @@ public class ThymeleafViewResolver extends BaseWebComponent implements ViewResol
             Charset charset = resp.getCharacterEncoding() != null ? resp.getCharacterEncoding() : Charset.forName(encoding);
             try (Writer writer = ViewBodyWriter.wrap(resp.getBody(), charset)) {
                 engine.process(viewName, context, writer);
-                writer.flush();
             }
         }
 

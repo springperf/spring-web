@@ -393,9 +393,10 @@ class RedirectViewTest {
         RedirectView view = new RedirectView("/orders/{a b}");
         WebServerHttpRequest req = mockReq("");
         WebServerHttpResponse resp = mockResp();
-        java.util.Map<String, String> model = new java.util.HashMap<>();
-        model.put("id", "42");
+        // 用 LinkedHashMap 固定 query 参数顺序；Map.of 的迭代顺序随 JVM 随机化，不能用于断言顺序
+        Map<String, Object> model = new LinkedHashMap<>();
         model.put("a b", "literal");
+        model.put("id", "42");
         view.render(model, req, resp);
         assertEquals("/orders/{a b}?a%20b=literal&id=42", resp.getHeaders().getFirst(HttpHeaders.LOCATION),
                 "花括号原样保留；未展开的模型属性照常作为 query 参数输出");

@@ -18,8 +18,6 @@ import org.springframework.web.context.request.async.DeferredResult;
 import org.springframework.web.context.request.async.WebAsyncTask;
 
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -35,12 +33,31 @@ public class ViewResolverRegistry extends WebComponentContainer {
     /** Accept 中的媒体类型 → 视图名后缀，由 WebMvcConfigurer.configureContentNegotiation 桥接注册。 */
     private final Map<MediaType, String> mediaTypeSuffixes = new LinkedHashMap<>();
 
+    /** 后缀规则快照：按 LinkedHashMap 注册顺序排列，请求热路径直接按下标访问，避免每请求遍历/迭代 Entry。 */
+    private volatile MediaType[] suffixMediaTypes = new MediaType[0];
+    private volatile String[] suffixValues = new String[0];
+
     /** 注册媒体类型与视图名后缀的映射；后缀统一补前导点，避免调用方写法差异。 */
     public void registerMediaTypeSuffix(MediaType mediaType, String suffix) {
         if (mediaType == null || suffix == null || suffix.isEmpty()) {
             return;
         }
         mediaTypeSuffixes.put(mediaType, suffix.startsWith(".") ? suffix : "." + suffix);
+        rebuildSuffixArrays();
+    }
+
+    private void rebuildSuffixArrays() {
+        int size = mediaTypeSuffixes.size();
+        MediaType[] types = new MediaType[size];
+        String[] values = new String[size];
+        int i = 0;
+        for (Map.Entry<MediaType, String> entry : mediaTypeSuffixes.entrySet()) {
+            types[i] = entry.getKey();
+            values[i] = entry.getValue();
+            i++;
+        }
+        suffixMediaTypes = types;
+        suffixValues = values;
     }
 
     @Override
@@ -101,20 +118,14 @@ public class ViewResolverRegistry extends WebComponentContainer {
         Locale locale = req != null ? req.getLocale() : Locale.getDefault();
         // 默认热路径不配置媒体类型后缀（或请求无 headers）：直接遍历解析器，不创建候选对象/列表，
         // 也不读取 Accept 头；既保持既有行为，也省掉每请求的协商临时对象。
-        if (mediaTypeSuffixes.isEmpty() || req == null) {
+        if (suffixMediaTypes.length == 0 || req == null) {
             return resolveName(viewName, locale, req);
         }
         HttpHeaders headers = req.getHeaders();
         if (headers == null) {
             return resolveName(viewName, locale, req);
         }
-        for (NegotiationCandidate candidate : candidates(viewName, headers)) {
-            View view = resolveName(candidate.viewName, locale, req);
-            if (view != null) {
-                return candidate.mediaType == null ? view : new NegotiatedView(view, candidate.mediaType);
-            }
-        }
-        return null;
+        return resolveNegotiated(viewName, locale, req, headers);
     }
 
     private View resolveName(String viewName, Locale locale, WebServerHttpRequest req) {
@@ -136,25 +147,25 @@ public class ViewResolverRegistry extends WebComponentContainer {
     }
 
     /**
-     * 按 Accept 优先级生成候选视图名：先试协商后缀，再回退原始视图名。不复制并排序 Accept 列表：注册项通常只有 1~3 个，给每个注册后缀挑出优先级最高的 Accept
-     * 比整表排序更便宜，也省掉每次请求的临时集合。候选顺序沿用 Accept 的「特异性 → 质量值 → 原序」优先级，与整表排序结果一致。
+     * 协商视图解析：先按 Accept 优先级尝试已注册后缀，最后才回退原始视图名。
      * <p>
-     * 原始视图按 HTML 处理：客户端用 {@code text/html;q=0} 明确拒绝时不追加兜底候选，避免绕过 Accept 质量值。
-     * </p>
-     * <p>
-     * 调用前提由 {@link #resolve} 保证：{@code mediaTypeSuffixes} 非空且请求携带 headers。
+     * 不为每个后缀预先创建 {@code NegotiationCandidate}/列表/排序：用 {@code int[]} 记录每个后缀命中的最优 Accept
+     * （仅至少有一个后缀命中时分配），每次挑出当前优先级最高的后缀，再拼接视图名并尝试解析；候选顺序与「特异性 →
+     * 质量值 → Accept 原序」整表排序结果一致（同优先级时保持注册顺序）。原始视图的 {@code text/html;q=0} 兜底检查
+     * 延后到协商候选全部未命中时，避免命中场景多做一次 Accept 扫描。
      * </p>
      */
-    private List<NegotiationCandidate> candidates(String viewName, HttpHeaders headers) {
+    private View resolveNegotiated(String viewName, Locale locale, WebServerHttpRequest req, HttpHeaders headers) {
         List<MediaType> accepted = headers.getAccept();
-        boolean rawAcceptable = rawViewAcceptable(accepted);
-        List<NegotiationCandidate> negotiated = null;
-        for (Map.Entry<MediaType, String> entry : mediaTypeSuffixes.entrySet()) {
+        int suffixCount = suffixMediaTypes.length;
+        int[] bestSlots = null;
+        for (int suffixIndex = 0; suffixIndex < suffixCount; suffixIndex++) {
+            MediaType suffixMediaType = suffixMediaTypes[suffixIndex];
             MediaType bestAccept = null;
             int bestIndex = -1;
             for (int i = 0, size = accepted.size(); i < size; i++) {
                 MediaType accept = accepted.get(i);
-                if (!usable(accept) || !accept.isCompatibleWith(entry.getKey())) {
+                if (!usable(accept) || !accept.isCompatibleWith(suffixMediaType)) {
                     continue;
                 }
                 if (bestAccept == null || compareAccept(accept, i, bestAccept, bestIndex) < 0) {
@@ -163,24 +174,44 @@ public class ViewResolverRegistry extends WebComponentContainer {
                 }
             }
             if (bestAccept != null) {
-                if (negotiated == null) {
-                    negotiated = new ArrayList<>(mediaTypeSuffixes.size() + 1);
+                if (bestSlots == null) {
+                    bestSlots = new int[suffixCount];
                 }
-                negotiated.add(
-                        new NegotiationCandidate(viewName + entry.getValue(), entry.getKey(), bestAccept, bestIndex));
+                bestSlots[suffixIndex] = bestIndex + 1;
             }
         }
-        if (negotiated == null) {
-            return rawAcceptable ? Collections.singletonList(new NegotiationCandidate(viewName, null))
-                    : Collections.emptyList();
+        if (bestSlots != null) {
+            for (;;) {
+                int chosen = -1;
+                MediaType chosenAccept = null;
+                int chosenIndex = -1;
+                for (int suffixIndex = 0; suffixIndex < suffixCount; suffixIndex++) {
+                    int encoded = bestSlots[suffixIndex];
+                    if (encoded == 0) {
+                        continue;
+                    }
+                    int acceptIndex = encoded - 1;
+                    MediaType accept = accepted.get(acceptIndex);
+                    if (chosen < 0 || compareAccept(accept, acceptIndex, chosenAccept, chosenIndex) < 0) {
+                        chosen = suffixIndex;
+                        chosenAccept = accept;
+                        chosenIndex = acceptIndex;
+                    }
+                }
+                if (chosen < 0) {
+                    break;
+                }
+                bestSlots[chosen] = 0;
+                View view = resolveName(viewName + suffixValues[chosen], locale, req);
+                if (view != null) {
+                    return new NegotiatedView(view, suffixMediaTypes[chosen]);
+                }
+            }
         }
-        if (negotiated.size() > 1) {
-            negotiated.sort(CANDIDATE_ORDER);
+        if (rawViewAcceptable(accepted)) {
+            return resolveName(viewName, locale, req);
         }
-        if (rawAcceptable) {
-            negotiated.add(new NegotiationCandidate(viewName, null));
-        }
-        return negotiated;
+        return null;
     }
 
     /**
@@ -214,28 +245,6 @@ public class ViewResolverRegistry extends WebComponentContainer {
             return byQuality;
         }
         return Integer.compare(indexA, indexB);
-    }
-
-    private static final Comparator<NegotiationCandidate> CANDIDATE_ORDER = (a, b) -> compareAccept(a.accept,
-            a.acceptIndex, b.accept, b.acceptIndex);
-
-    private static final class NegotiationCandidate {
-        private final String viewName;
-        private final MediaType mediaType;
-        /** 命中该候选后缀的 Accept，仅用于候选间排序；回退候选为 {@code null}（不参与排序）。 */
-        private final MediaType accept;
-        private final int acceptIndex;
-
-        private NegotiationCandidate(String viewName, MediaType mediaType) {
-            this(viewName, mediaType, null, 0);
-        }
-
-        private NegotiationCandidate(String viewName, MediaType mediaType, MediaType accept, int acceptIndex) {
-            this.viewName = viewName;
-            this.mediaType = mediaType;
-            this.accept = accept;
-            this.acceptIndex = acceptIndex;
-        }
     }
 
     /** 协商命中的视图用协商出的媒体类型覆盖默认 Content-Type，避免 JSON 模板仍以 text/html 返回。 */

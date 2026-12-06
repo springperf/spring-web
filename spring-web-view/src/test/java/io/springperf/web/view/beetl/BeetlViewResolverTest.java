@@ -18,6 +18,8 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class BeetlViewResolverTest {
@@ -148,6 +150,39 @@ class BeetlViewResolverTest {
     }
 
     @Test
+    void initWithWebContext_cacheEnabled_disablesResourceAutoCheck() throws Exception {
+        BeetlViewResolver resolver = buildResolver();
+        org.beetl.core.resource.ClasspathResourceLoader loader = resourceLoaderOf(resolver);
+
+        assertFalse(loader.isAutoCheck(), "cache=true 必须关闭 autoCheck，避免每次渲染对模板文件做 stat");
+        org.beetl.core.Resource resource = mock(org.beetl.core.Resource.class);
+        when(resource.isModified()).thenReturn(true);
+        assertFalse(loader.isModified(resource), "autoCheck 关闭后 isModified 应直接返回 false");
+        verify(resource, never()).isModified();
+    }
+
+    @Test
+    void initWithWebContext_cacheDisabled_keepsResourceAutoCheck() throws Exception {
+        ApplicationProperties noCacheProps = mock(ApplicationProperties.class);
+        when(noCacheProps.get(ViewProperties.BEETL_PREFIX, ViewProperties.BEETL_PREFIX_DEFAULT))
+                .thenReturn("templates/");
+        when(noCacheProps.get(ViewProperties.BEETL_SUFFIX, ViewProperties.BEETL_SUFFIX_DEFAULT)).thenReturn(".btl");
+        when(noCacheProps.get(ViewProperties.BEETL_CACHE, null)).thenReturn("false");
+        WebContext noCacheContext = mock(WebContext.class);
+        when(noCacheContext.getProps()).thenReturn(noCacheProps);
+
+        BeetlViewResolver resolver = new BeetlViewResolver();
+        resolver.initWithWebContext(noCacheContext);
+        org.beetl.core.resource.ClasspathResourceLoader loader = resourceLoaderOf(resolver);
+
+        assertTrue(loader.isAutoCheck(), "cache=false 必须保留 autoCheck 以支持开发期热改模板");
+        org.beetl.core.Resource resource = mock(org.beetl.core.Resource.class);
+        when(resource.isModified()).thenReturn(true);
+        assertTrue(loader.isModified(resource), "autoCheck 开启后应透传 Resource#isModified");
+        verify(resource).isModified();
+    }
+
+    @Test
     void initWithWebContext_cacheTtlConfigured_setsCacheDuration() throws Exception {
         ApplicationProperties ttlProps = mock(ApplicationProperties.class);
         when(ttlProps.get(ViewProperties.BEETL_PREFIX, ViewProperties.BEETL_PREFIX_DEFAULT))
@@ -169,6 +204,11 @@ class BeetlViewResolverTest {
         java.lang.reflect.Field field = BeetlViewResolver.class.getDeclaredField("groupTemplate");
         field.setAccessible(true);
         return (org.beetl.core.GroupTemplate) field.get(resolver);
+    }
+
+    private static org.beetl.core.resource.ClasspathResourceLoader resourceLoaderOf(BeetlViewResolver resolver)
+            throws Exception {
+        return (org.beetl.core.resource.ClasspathResourceLoader) groupTemplateOf(resolver).getResourceLoader();
     }
 
     @Test

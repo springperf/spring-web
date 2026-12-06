@@ -587,5 +587,54 @@
                 </plugins>
             </build>
         </profile>
+        <!-- ============================================================ -->
+        <!-- Profile: benchmark-view-micro (ViewResolverRegistry 协商热路径微基准) -->
+        <!-- ============================================================ -->
+        <profile>
+            <id>benchmark-view-micro</id>
+            <properties>
+                <benchmark.profile.name>view-micro</benchmark.profile.name>
+            </properties>
+            <dependencies>
+                <dependency>
+                    <groupId>io.github.springperf</groupId>
+                    <artifactId>spring-web-view</artifactId>
+                    <scope>compile</scope>
+                </dependency>
+            </dependencies>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.codehaus.mojo</groupId>
+                        <artifactId>build-helper-maven-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>add-view-micro-source</id>
+                                <goals>
+                                    <goal>add-source</goal>
+                                </goals>
+                                <configuration>
+                                    <sources>
+                                        <source>src/benchmark-view-micro/java</source>
+                                    </sources>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.openjdk.jmh</groupId>
+                        <artifactId>jmh-maven-plugin</artifactId>
+                        <configuration>
+                            <includes>
+                                <include>io.springperf.benchmark.view.*</include>
+                            </includes>
+                            <resultFile>target/jmh-results-view-micro.json</resultFile>
+                            <resultFormat>JSON</resultFormat>
+                            <fork>2</fork>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
     </profiles>
 </project>

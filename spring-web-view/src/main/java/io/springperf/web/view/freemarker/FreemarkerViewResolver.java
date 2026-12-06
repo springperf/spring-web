@@ -194,7 +194,6 @@ public class FreemarkerViewResolver extends BaseWebComponent implements ViewReso
                     : StandardCharsets.UTF_8;
             try (Writer writer = ViewBodyWriter.wrap(resp.getBody(), charset)) {
                 template.process(model, writer);
-                writer.flush();
             }
         }
     }
