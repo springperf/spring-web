@@ -1,11 +1,13 @@
 package io.springperf.web.context;
 
+
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.annotation.AnnotationAwareOrderComparator;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
@@ -26,15 +28,45 @@ public class WebComponentContainer extends BaseWebComponent {
      */
     protected Map<Class, Function<?, ? extends WebComponent>> autoRegisterComponentMap = new ConcurrentHashMap<>();
 
+    /**
+     * 单命中快路径的类型索引。getWebComponent 在每请求路径上被反复调用；即使快路径不建 ArrayList，遍历
+     * ConcurrentHashMap.values() 仍会产生 ValueIterator（JFR 实测占服务端分配约 8%~10%）。组件集合只在启动期/配置
+     * 变更时改变，因此按类型缓存「唯一命中」的结果，请求期只做一次 HashMap.get、零分配；多命中仍走原排序路径
+     * 保持 @Order 语义。注册/销毁时 invalidate。
+     */
+    /** 未命中哨兵：必须缓存「该类型不存在」，避免无该组件的嵌套容器/回退路径每次全表遍历。 */
+    private static final WebComponent NO_COMPONENT = new BaseWebComponent() {
+        @Override
+        public String getComponentName() {
+            return "no-component";
+        }
+    };
+
+    /**
+     * 单命中/未命中的类型索引。组件集合只在启动期/配置变更时改变，请求期只读；注册/销毁时整体失效。
+     * 多命中不缓存（需按 @Order 排序，结果虽稳定但数量少，保留原路径）。
+     */
+    private volatile Map<Class<?>, WebComponent> primaryByType = Collections.emptyMap();
+
+    /**
+     * 类型索引的代际：每次失效（注册/销毁）自增。扫描结论只在与扫描开始时代际一致时才写入索引。
+     * <p>
+     * 没有这层校验时「读-改-写」会复活过期结论：读线程在扫描前看到空集合，注册线程随后完成注册并失效索引，
+     * 读线程再把「不存在」写回，负缓存就把新组件永久挡在索引外。
+     * </p>
+     */
+    private final AtomicLong typeIndexGeneration = new AtomicLong();
+
+    /** 保护 {@link #primaryByType} 的发布与 {@link #typeIndexGeneration} 的自增。只在索引未命中的路径上加锁。 */
+    private final Object typeIndexLock = new Object();
+
+    @SuppressWarnings("unchecked")
     public <T extends WebComponent> T getWebComponent(Class<T> clazz) {
-        // 快路径：唯一命中时直接返回，跳过 List 分配与排序。
-        // 本方法在每请求路径上被反复调用（servlet 桥的 PerfHttpServletRequest/Response
-        // 构造期即调用，见 PerfHttpServletResponse#applyContainerResponseEncoding），
-        // 原实现每次都 new ArrayList + 遍历全部组件 + AnnotationAwareOrderComparator.sort，
-        // 而结果只取 get(0)。实测 json 场景服务端分配 5,724 → 5,446 B/op（-278 B，-4.9%）。
-        //
-        // 语义等价性：单命中时排序是 no-op，先行返回与「排序后取 get(0)」结果相同。
-        // 多命中时仍走原排序路径，保证 @Order 语义不变。
+        WebComponent cached = primaryByType.get(clazz);
+        if (cached != null) {
+            return cached == NO_COMPONENT ? null : (T) cached;
+        }
+        long generation = typeIndexGeneration.get();
         T first = null;
         int hits = 0;
         for (WebComponent component : webComponents.values()) {
@@ -43,16 +75,17 @@ public class WebComponentContainer extends BaseWebComponent {
                     first = (T) component;
                 }
                 hits++;
+                if (hits > 1) {
+                    break; // 多命中：不缓存，走下方排序路径
+                }
             }
         }
-        if (hits == 1) {
+        if (hits <= 1) {
+            publishPrimary(clazz, hits == 1 ? first : NO_COMPONENT, generation);
             return first;
         }
-        if (hits == 0) {
-            return null;
-        }
-        // 多命中：按精确容量收集后排序，保留既有「排序取首」语义
-        List<T> list = new ArrayList<>(hits);
+        // 多命中：按排序路径保留既有「排序取首」语义
+        List<T> list = new ArrayList<>();
         for (WebComponent component : webComponents.values()) {
             if (clazz.isAssignableFrom(component.getClass())) {
                 list.add((T) component);
@@ -71,6 +104,36 @@ public class WebComponentContainer extends BaseWebComponent {
         }
         AnnotationAwareOrderComparator.sort(list);
         return list;
+    }
+
+    /**
+     * 把一次扫描结论写入类型索引；若扫描期间组件集合已变化（代际前进），结论可能过期，直接丢弃。
+     * <p>
+     * 丢弃只损失一次缓存命中，绝不会写入过期结论。包级可见以便单测锁定该语义。
+     * </p>
+     */
+    void publishPrimary(Class<?> clazz, WebComponent primary, long expectedGeneration) {
+        synchronized (typeIndexLock) {
+            if (typeIndexGeneration.get() != expectedGeneration) {
+                return;
+            }
+            Map<Class<?>, WebComponent> updated = new HashMap<>(primaryByType);
+            updated.put(clazz, primary);
+            primaryByType = updated;
+        }
+    }
+
+    /** 类型索引当前代际（包级可见：单测断言「注册使代际前进」）。 */
+    long typeIndexGeneration() {
+        return typeIndexGeneration.get();
+    }
+
+    /** 组件集合变化：整体失效，并推进代际使进行中的扫描结论作废。 */
+    private void invalidateTypeIndex() {
+        synchronized (typeIndexLock) {
+            typeIndexGeneration.incrementAndGet();
+            primaryByType = Collections.emptyMap();
+        }
     }
 
     public <T extends WebComponent> T getWebComponentWithDefault(Class<T> clazz, T defaultComponent) {
@@ -145,6 +208,7 @@ public class WebComponentContainer extends BaseWebComponent {
             // 命名冲突且本组件落败：未进入容器，不做生命周期初始化，避免副作用（如重复注册路由）
             return;
         }
+        invalidateTypeIndex(); // 组件集合变化，单命中索引失效且作废进行中的扫描结论
         if (state.get() == State.INIT_CONTEXT || state.get() == State.PHASE1 || state.get() == State.PHASE2 || state.get() == State.PHASE3) {
             webComponent.initWithWebContext(webContext);
         }
@@ -259,6 +323,7 @@ public class WebComponentContainer extends BaseWebComponent {
     protected boolean resetAfterDestroy() {
         boolean reset = state.compareAndSet(State.DESTROY, State.NEW);
         if (reset) {
+            invalidateTypeIndex();
             for (WebComponent component : getSortedWebComponents()) {
                 if (component instanceof WebComponentContainer) {
                     ((WebComponentContainer) component).resetAfterDestroy();
