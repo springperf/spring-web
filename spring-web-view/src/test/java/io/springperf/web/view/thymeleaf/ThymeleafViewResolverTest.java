@@ -17,7 +17,9 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -157,6 +159,94 @@ class ThymeleafViewResolverTest {
 
         String output = new String(body.toByteArray(), StandardCharsets.UTF_8);
         assertTrue(output.contains("Tpl, <span>Tpl</span>!"), "非标准后缀下必须渲染 hello.tpl，而不是 hello.tpl.tpl: " + output);
+    }
+
+    @Test
+    void viewRender_modelSessionAndEngineLocals_allResolved() throws Exception {
+        Map<String, Object> requestAttrs = new HashMap<>();
+        javax.servlet.http.HttpServletRequest servletRequest = mock(javax.servlet.http.HttpServletRequest.class);
+        when(servletRequest.getAttribute(anyString())).thenAnswer(inv -> requestAttrs.get(inv.getArgument(0)));
+        doAnswer(inv -> {
+            requestAttrs.put(inv.getArgument(0), inv.getArgument(1));
+            return null;
+        }).when(servletRequest).setAttribute(anyString(), any());
+        doAnswer(inv -> requestAttrs.remove(inv.getArgument(0))).when(servletRequest).removeAttribute(anyString());
+        when(servletRequest.getAttributeNames())
+                .thenAnswer(inv -> java.util.Collections.enumeration(new java.util.ArrayList<>(requestAttrs.keySet())));
+        javax.servlet.http.HttpServletResponse servletResponse = mock(javax.servlet.http.HttpServletResponse.class);
+        javax.servlet.ServletContext servletContext = mock(javax.servlet.ServletContext.class);
+        javax.servlet.http.HttpSession session = mock(javax.servlet.http.HttpSession.class);
+        when(session.getAttributeNames()).thenReturn(java.util.Collections.enumeration(
+                java.util.Arrays.asList("user", "nullable", "sessionOnly")));
+        when(session.getAttribute("user")).thenReturn("sessUser");
+        when(session.getAttribute("nullable")).thenReturn("sessNullable");
+        when(session.getAttribute("sessionOnly")).thenReturn("sessOnly");
+        io.springperf.web.view.WebExchangeProvider provider = new io.springperf.web.view.WebExchangeProvider() {
+            @Override
+            public boolean supports(WebServerHttpRequest request) {
+                return true;
+            }
+
+            @Override
+            public io.springperf.web.view.WebExchange createExchange(WebServerHttpRequest r, WebServerHttpResponse p) {
+                // 2.7.x 的 WebExchange 薄接口：暴露真实 servlet 对象与 session，走 ThymeleafWebContext 而非非 web 回退
+                return new io.springperf.web.view.WebExchange() {
+                    @Override
+                    public javax.servlet.http.HttpServletRequest getRequest() {
+                        return servletRequest;
+                    }
+
+                    @Override
+                    public javax.servlet.http.HttpServletResponse getResponse() {
+                        return servletResponse;
+                    }
+
+                    @Override
+                    public javax.servlet.http.HttpSession getSession() {
+                        return session;
+                    }
+
+                    @Override
+                    public javax.servlet.ServletContext getServletContext() {
+                        return servletContext;
+                    }
+                };
+            }
+        };
+        when(webContext.getWebComponents(io.springperf.web.view.WebExchangeProvider.class))
+                .thenReturn(java.util.Collections.singletonList(provider));
+        ThymeleafViewResolver resolver = buildResolver();
+        View view = resolver.resolveViewName("variables", Locale.US, mock(WebServerHttpRequest.class));
+        assertNotNull(view);
+
+        WebServerHttpRequest req = mock(WebServerHttpRequest.class);
+        when(req.getLocale()).thenReturn(Locale.US);
+        WebContext wc = mock(WebContext.class);
+        when(wc.getContextPath()).thenReturn("");
+        when(req.getWebContext()).thenReturn(wc);
+        WebServerHttpResponse resp = mock(WebServerHttpResponse.class);
+        when(resp.getCharacterEncoding()).thenReturn(StandardCharsets.UTF_8);
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        when(resp.getBody()).thenReturn(body);
+
+        Map<String, Object> model = new HashMap<>();
+        model.put("name", "Perf");
+        model.put("items", java.util.Arrays.asList("a", "b"));
+        model.put("nullable", null);
+        model.put("user", null);
+        view.render(model, req, resp);
+
+        String output = new String(body.toByteArray(), StandardCharsets.UTF_8);
+        assertTrue(output.contains("id=\"name\">Perf</div>"), "model 变量: " + output);
+        assertTrue(output.contains("id=\"each\">a</div>") && output.contains("id=\"each\">b</div>"),
+                "th:each 局部变量应正常渲染: " + output);
+        assertTrue(output.contains("id=\"local\">Perf-local</div>"), "th:with 局部变量应正常渲染: " + output);
+        assertTrue(output.contains(">null-ok<"), "model 显式 null 不得回退到 session: " + output);
+        assertTrue(output.contains(">user-null<"), "model 同名 null 应覆盖 session 的 user: " + output);
+        assertTrue(output.contains("id=\"sessionOnly\">sessOnly</div>"), "session 属性应作为变量暴露: " + output);
+        assertTrue(output.contains(">loop-var-cleared<"), "循环局部变量在离开作用域后应被清理: " + output);
+        assertFalse(output.contains("sessUser"), "被 model 显式 null 覆盖的 session 值不得泄漏: " + output);
+        assertFalse(output.contains("sessNullable"), "被 model 显式 null 覆盖的 session 值不得泄漏: " + output);
     }
 
     @Test

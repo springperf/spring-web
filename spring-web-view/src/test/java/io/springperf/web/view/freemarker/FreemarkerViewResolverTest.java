@@ -136,6 +136,48 @@ class FreemarkerViewResolverTest {
     }
 
     @Test
+    void viewRender_dataModelHashFeatures_workWithCustomAdapter() throws Exception {
+        FreemarkerViewResolver resolver = buildResolver();
+        View view = resolver.resolveViewName("model", Locale.US, mock(WebServerHttpRequest.class));
+        assertNotNull(view);
+
+        WebServerHttpRequest req = mock(WebServerHttpRequest.class);
+        WebServerHttpResponse resp = mock(WebServerHttpResponse.class);
+        when(resp.getCharacterEncoding()).thenReturn(StandardCharsets.UTF_8);
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        when(resp.getBody()).thenReturn(body);
+
+        java.util.Map<String, Object> model = new java.util.LinkedHashMap<>();
+        model.put("name", "Perf");
+        model.put("items", java.util.Arrays.asList("a", "b"));
+        view.render(model, req, resp);
+
+        String output = new String(body.toByteArray(), StandardCharsets.UTF_8);
+        assertTrue(output.contains("Hello, Perf!"), "字符串变量应正常求值: " + output);
+        assertTrue(output.contains("Missing=fallback"), "缺失变量默认值应生效: " + output);
+        assertTrue(output.contains("Size=2"), ".data_model?size 应返回模型大小: " + output);
+        assertTrue(output.contains("Items=a,b,"), "列表变量遍历应正常: " + output);
+    }
+
+    @Test
+    void viewRender_nullModel_usesOriginalEmptyDataModelPath() throws Exception {
+        FreemarkerViewResolver resolver = buildResolver();
+        View view = resolver.resolveViewName("model", Locale.US, mock(WebServerHttpRequest.class));
+        assertNotNull(view);
+
+        WebServerHttpRequest req = mock(WebServerHttpRequest.class);
+        WebServerHttpResponse resp = mock(WebServerHttpResponse.class);
+        when(resp.getCharacterEncoding()).thenReturn(StandardCharsets.UTF_8);
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        when(resp.getBody()).thenReturn(body);
+        view.render(null, req, resp);
+
+        String output = new String(body.toByteArray(), StandardCharsets.UTF_8);
+        assertTrue(output.contains("Hello, anon!"), "null model 应保留默认值语义: " + output);
+        assertTrue(output.contains("Size=0"), "null model 的 data_model 应为空: " + output);
+    }
+
+    @Test
     void viewRender_concurrentSameView_doesNotMutateSharedTemplate() throws Exception {
         FreemarkerViewResolver resolver = buildResolver();
         View view = resolver.resolveViewName("hello", Locale.US, mock(WebServerHttpRequest.class));

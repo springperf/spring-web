@@ -512,6 +512,25 @@ class ViewReturnValueResolverTest {
     }
 
     @Test
+    void applyContentType_defaultContentType_cachedPerCharset() {
+        View view = mock(View.class);
+        when(view.getContentType()).thenReturn(null);
+        WebServerHttpResponse resp = mock(WebServerHttpResponse.class);
+        HttpHeaders headers = new HttpHeaders();
+        when(resp.getHeaders()).thenReturn(headers);
+        when(resp.getCharacterEncoding()).thenReturn(StandardCharsets.UTF_8);
+
+        ViewReturnValueResolver.applyContentType(view, resp);
+        String first = headers.getFirst(HttpHeaders.CONTENT_TYPE);
+        headers.clear();
+        ViewReturnValueResolver.applyContentType(view, resp);
+
+        assertEquals("text/html;charset=UTF-8", first);
+        assertSame(first, headers.getFirst(HttpHeaders.CONTENT_TYPE),
+                "默认 Content-Type 应按 charset 缓存，不再每渲染拼接字符串");
+    }
+
+    @Test
     void applyContentType_customContentTypeWithoutCharset_appendsResponseCharset() {
         View view = mock(View.class);
         when(view.getContentType()).thenReturn("application/xhtml+xml");
