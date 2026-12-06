@@ -9,7 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -25,6 +25,13 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 public abstract class BaseWebServerHttpResponse implements WebServerHttpResponse {
 
+    private static final AtomicIntegerFieldUpdater<BaseWebServerHttpResponse> HANDLED = AtomicIntegerFieldUpdater
+            .newUpdater(BaseWebServerHttpResponse.class, "handled");
+    private static final AtomicIntegerFieldUpdater<BaseWebServerHttpResponse> COMMITTED = AtomicIntegerFieldUpdater
+            .newUpdater(BaseWebServerHttpResponse.class, "committed");
+    private static final AtomicIntegerFieldUpdater<BaseWebServerHttpResponse> STREAM_COMPLETED = AtomicIntegerFieldUpdater
+            .newUpdater(BaseWebServerHttpResponse.class, "streamCompleted");
+
     protected final WebContext webContext;
     protected boolean keepAlive;
     /** Spring headers 视图，由子类构造方法注入（Netty 子类传可写适配器视图，与 Netty 响应对象共享底层存储） */
@@ -32,12 +39,12 @@ public abstract class BaseWebServerHttpResponse implements WebServerHttpResponse
     protected HttpStatusCode status = HttpStatus.OK;
     protected ByteArrayOutputStream body;
     protected Charset characterEncoding = StandardCharsets.UTF_8;
-    protected AtomicBoolean handled = new AtomicBoolean(false);
-    protected AtomicBoolean committed = new AtomicBoolean(false);
+    protected volatile int handled;
+    protected volatile int committed;
     /** 是否处于 chunked 渐进式输出状态（flushChunked/首次 flush(true) 进入，endStream 结束）。 */
-    protected final AtomicBoolean streaming = new AtomicBoolean(false);
+    protected volatile boolean streaming;
     /** 流是否已终止（LastHttpContent 已写出；由 endStream 或外部 StreamSender 标记）。 */
-    protected final AtomicBoolean streamCompleted = new AtomicBoolean(false);
+    protected volatile int streamCompleted;
     /**
      * 提交前回调，仅执行一次。供 servlet 桥在「响应真正提交前」把其 Writer 的编码缓冲刷入响应体 （否则 {@code getWriter().write("x")} 这类未 flush
      * 的写入会随编码缓冲一起丢失）。
@@ -51,22 +58,15 @@ public abstract class BaseWebServerHttpResponse implements WebServerHttpResponse
      * {@code setCommitted} → {@code setTimeout(null, -1)}），二者之间没有别的同步点。普通字段在两线程间缺少 happens-before，取消方可能读到 {@code null}
      * 而放过旧 future —— 定时器泄漏，随后对已提交/异步进行中的响应触发 504。
      * </p>
+     * <p>
+     * 复合操作的临界区直接使用响应对象自身监视器（{@code synchronized (this)}），避免每响应额外分配锁对象； 仅超时装配/取消路径进入该临界区。
+     * </p>
      */
     protected volatile ScheduledFuture<?> timeoutFuture;
     /**
-     * 保护 {@link #timeoutFuture} 的复合操作。
-     * <p>
-     * {@code volatile} 只解决单个读写的可见性，解决不了「读旧 → cancel → 装配新 → 发布」这个 check-then-act
-     * 序列：并发装配会让两个线程各自调度一个定时器，先发布的那个被后发布的引用覆盖，从此无法取消 —— 这是本问题的另一半。 该临界区内只有 {@code cancel} 与
-     * {@code executor().schedule}（非阻塞），无持有锁做 IO 的风险。
-     * </p>
+     * 响应超时任务：懒创建（无状态、幂等），同步请求不装配超时时不必为每个响应创建 {@code this::defaultHandleTimeout} 方法引用对象。
      */
-    private final Object timeoutLock = new Object();
-
-    /**
-     * 响应超时任务：预先持有（无状态、幂等），避免每次装配都创建 {@code this::defaultHandleTimeout} 方法引用对象（热路径每请求一次装配）。
-     */
-    private final Runnable defaultHandleTimeoutTask = this::defaultHandleTimeout;
+    private volatile Runnable defaultHandleTimeoutTask;
 
     public BaseWebServerHttpResponse(WebContext webContext, boolean keepAlive, HttpHeaders headers) {
         this.webContext = webContext;
@@ -75,11 +75,11 @@ public abstract class BaseWebServerHttpResponse implements WebServerHttpResponse
     }
 
     public boolean isHandled() {
-        return handled.get();
+        return handled != 0;
     }
 
     public boolean isCommitted() {
-        return committed.get();
+        return committed != 0;
     }
 
     @Override
@@ -128,7 +128,7 @@ public abstract class BaseWebServerHttpResponse implements WebServerHttpResponse
     @Override
     public void close() {
         try {
-            if (streaming.get()) {
+            if (streaming) {
                 // 渐进式输出：收尾必须写终止块，否则客户端无法判定响应结束（挂到超时）
                 endStream();
             } else {
@@ -140,7 +140,12 @@ public abstract class BaseWebServerHttpResponse implements WebServerHttpResponse
 
     @Override
     public boolean isStreaming() {
-        return streaming.get();
+        return streaming;
+    }
+
+    /** 进入 chunked 渐进式输出状态。 */
+    protected void markStreaming() {
+        this.streaming = true;
     }
 
     @Override
@@ -148,12 +153,12 @@ public abstract class BaseWebServerHttpResponse implements WebServerHttpResponse
         // 抢占式语义：返回 true 表示本次调用赢得「终止块写入权」。
         // 一个响应只允许写一个终止块——重复写入会让 HTTP 编码器状态复位后再次收到
         // LastHttpContent，抛 unexpected message type（state: INIT）。
-        return streamCompleted.compareAndSet(false, true);
+        return STREAM_COMPLETED.compareAndSet(this, 0, 1);
     }
 
     /** 流是否已终止（供 endStream 幂等判定）。 */
     protected boolean isStreamCompleted() {
-        return streamCompleted.get();
+        return streamCompleted != 0;
     }
 
     @Override
@@ -174,9 +179,18 @@ public abstract class BaseWebServerHttpResponse implements WebServerHttpResponse
         sendError(HttpStatus.GATEWAY_TIMEOUT, "timeout");
     }
 
+    private Runnable defaultTimeoutTask() {
+        Runnable task = defaultHandleTimeoutTask;
+        if (task == null) {
+            task = this::defaultHandleTimeout;
+            defaultHandleTimeoutTask = task;
+        }
+        return task;
+    }
+
     public ScheduledFuture setTimeout() {
         // server.http.timeout：热路径字段快照直读（首次访问解析，clearCache 后重新解析）
-        return setTimeout(defaultHandleTimeoutTask, webContext.getProps().getHttpTimeoutMillis());
+        return setTimeout(defaultTimeoutTask(), webContext.getProps().getHttpTimeoutMillis());
     }
 
     /**
@@ -184,11 +198,11 @@ public abstract class BaseWebServerHttpResponse implements WebServerHttpResponse
      */
     @Override
     public void armTimeoutIfAbsent() {
-        synchronized (timeoutLock) {
+        synchronized (this) {
             if (timeoutFuture != null) {
                 return;
             }
-            setTimeout(defaultHandleTimeoutTask, webContext.getProps().getHttpTimeoutMillis());
+            setTimeout(defaultTimeoutTask(), webContext.getProps().getHttpTimeoutMillis());
         }
     }
 
@@ -199,7 +213,7 @@ public abstract class BaseWebServerHttpResponse implements WebServerHttpResponse
     }
 
     public ScheduledFuture setTimeout(Runnable task, long delay) {
-        synchronized (timeoutLock) {
+        synchronized (this) {
             cancelArmedTimeout();
             // delay <= 0：关闭超时（对齐框架「≤0 = 不限制」约定与 Tomcat connectionTimeout=0 的无限语义）。
             // 若把 0 当作「立即触发」，任何配置 server.http.timeout=0 的部署都会全量 504。
@@ -211,7 +225,7 @@ public abstract class BaseWebServerHttpResponse implements WebServerHttpResponse
         }
     }
 
-    /** 取消并摘除已装配的超时任务：调用方必须持有 {@link #timeoutLock}。 */
+    /** 取消并摘除已装配的超时任务：调用方必须持有当前响应对象监视器（{@code synchronized (this)}）。 */
     private void cancelArmedTimeout() {
         ScheduledFuture<?> current = timeoutFuture;
         if (current != null) {
@@ -290,17 +304,17 @@ public abstract class BaseWebServerHttpResponse implements WebServerHttpResponse
     }
 
     public boolean setHandled() {
-        return handled.compareAndSet(false, true);
+        return HANDLED.compareAndSet(this, 0, 1);
     }
 
     @Override
     public void resetHandled() {
-        handled.set(false);
+        handled = 0;
     }
 
     protected boolean setCommitted() {
         setHandled();
-        boolean result = committed.compareAndSet(false, true);
+        boolean result = COMMITTED.compareAndSet(this, 0, 1);
         if (result) {
             // 提交即取消响应超时
             setTimeout(null, -1);
