@@ -3,28 +3,94 @@ package io.springperf.web.util;
 import io.springperf.web.util.support.ContainmentResult;
 import io.springperf.web.util.support.SegKind;
 import io.springperf.web.util.support.Segment;
+import org.springframework.http.server.PathContainer;
 import org.springframework.util.AntPathMatcher;
 import org.springframework.util.PathMatcher;
 import org.springframework.util.RouteMatcher;
 import org.springframework.util.SimpleRouteMatcher;
+import org.springframework.web.util.pattern.PathPattern;
 import org.springframework.web.util.pattern.PathPatternParser;
 import org.springframework.web.util.pattern.PathPatternRouteMatcher;
 import org.springframework.web.util.pattern.PatternParseException;
 
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 
 public class PathPatternUtils {
 
     private static final PathPatternParser PARSER = new PathPatternParser();
 
+    /** 对外公开的 matcher 保持 Spring 原生 PathPatternRouteMatcher，其 route 可与其它原生实例兼容复用。 */
     private static final RouteMatcher PATTERN_ROUTE_MATCHER = new PathPatternRouteMatcher(PARSER);
+
+    /**
+     * 内部路由匹配专用：保持 PathPatternRouteMatcher 语义，但去掉每次 getPathPattern() 的
+     * computeIfAbsent(parser::parse) 绑定方法引用分配，并复用内部 PathContainer 进行匹配。
+     * 其产出的 FastRoute 仅与 getFastPatternRouteMatcher()/PathPatternRouter 内部配合使用。
+     */
+    private static final RouteMatcher FAST_PATTERN_ROUTE_MATCHER = new FastPatternRouteMatcher(PARSER);
 
     private static final PathMatcher MATCHER = new AntPathMatcher();
 
     private static final RouteMatcher PATH_ROUTE_MATCHER = new SimpleRouteMatcher(MATCHER);
 
+    /**
+     * 跨请求复用不可变解析结果：避免重复构建 DefaultPathContainer/DefaultPathSegment/解码子串。
+     * 采用线程本地直接映射槽位：命中只读共享不可变 route；未命中（如高基数动态 ID）只覆盖槽位引用，
+     * 不为每个唯一 path 创建 CHM Entry，避免动态路径场景反而增加分配；固定槽数保证内存有界。
+     */
+    private static final int MAX_CACHEABLE_PATH_LENGTH = 512;
+    private static final int ROUTE_CACHE_SLOTS = 256;
+    private static final int ROUTE_CACHE_MASK = ROUTE_CACHE_SLOTS - 1;
+    private static final ThreadLocal<RouteCache> ROUTE_CACHE = ThreadLocal.withInitial(RouteCache::new);
+
     public static PathPatternParser getParser() {
         return PARSER;
+    }
+
+    /**
+     * 解析请求路径为可复用的 {@link RouteMatcher.Route}。
+     * <p>
+     * 缓存对象是 Spring {@link PathPatternRouteMatcher#parseRoute(String)} 产出的不可变
+     * {@code PathContainerRoute}（其内部 {@code PathContainer}、路径段与矩阵参数均不可修改），
+     * 同路径跨请求只读共享；按 parser 的 pathOptions 隔离缓存，避免运行期配置变更读到旧结果。
+     * 超长路径不缓存；解析异常不缓存。调用方不得依赖 route 对象身份，也不得修改 route 内部状态。
+     * </p>
+     */
+    public static RouteMatcher.Route getPatternRoute(String path) {
+        if (path == null || path.isEmpty() || path.length() > MAX_CACHEABLE_PATH_LENGTH) {
+            return FAST_PATTERN_ROUTE_MATCHER.parseRoute(path);
+        }
+        RouteCache cache = ROUTE_CACHE.get();
+        PathContainer.Options options = PARSER.getPathOptions();
+        if (cache.options != options) {
+            cache.reset(options);
+        }
+        int slot = (path.hashCode() ^ (path.hashCode() >>> 16)) & ROUTE_CACHE_MASK;
+        if (path.equals(cache.paths[slot])) {
+            return cache.routes[slot];
+        }
+        RouteMatcher.Route parsed = FAST_PATTERN_ROUTE_MATCHER.parseRoute(path);
+        cache.paths[slot] = path;
+        cache.routes[slot] = parsed;
+        return parsed;
+    }
+
+    private static final class RouteCache {
+
+        private final String[] paths = new String[ROUTE_CACHE_SLOTS];
+        private final RouteMatcher.Route[] routes = new RouteMatcher.Route[ROUTE_CACHE_SLOTS];
+        private PathContainer.Options options;
+
+        private void reset(PathContainer.Options options) {
+            Arrays.fill(paths, null);
+            Arrays.fill(routes, null);
+            this.options = options;
+        }
     }
 
     public static PathMatcher getMatcher() {
@@ -33,6 +99,98 @@ public class PathPatternUtils {
 
     public static RouteMatcher getPatternRouteMatcher() {
         return PATTERN_ROUTE_MATCHER;
+    }
+
+    /**
+     * 内部快速 matcher：仅供 {@code PathPatternRouter} 等内部高频路径使用。
+     * 其 {@code parseRoute} 产出内部 FastRoute，不保证与外部原生 {@link PathPatternRouteMatcher} 互通；
+     * 外部扩展请使用 {@link #getPatternRouteMatcher()}。
+     */
+    public static RouteMatcher getFastPatternRouteMatcher() {
+        return FAST_PATTERN_ROUTE_MATCHER;
+    }
+
+    /**
+     * 轻量 PathPatternRouteMatcher：使用自有 PathPattern 缓存避免每次绑定方法引用 lambda；
+     * 同时短路既有 PathContainer，不做重复 route 断言。非本匹配器产出的 Route 仍委托父类，
+     * 保持外部自行创建 PathPatternRouteMatcher 时的跨实例兼容性。
+     */
+    private static final class FastPatternRouteMatcher extends PathPatternRouteMatcher {
+
+        private final PathPatternParser parser;
+        private final ConcurrentMap<String, PathPattern> patterns = new ConcurrentHashMap<>();
+
+        FastPatternRouteMatcher(PathPatternParser parser) {
+            super(parser);
+            this.parser = parser;
+        }
+
+        @Override
+        public RouteMatcher.Route parseRoute(String routeValue) {
+            return new FastRoute(PathContainer.parsePath(routeValue, parser.getPathOptions()));
+        }
+
+        @Override
+        public boolean match(String pattern, RouteMatcher.Route route) {
+            if (route instanceof FastRoute) {
+                return getPattern(pattern).matches(((FastRoute) route).pathContainer);
+            }
+            return super.match(pattern, route);
+        }
+
+        @Override
+        public Map<String, String> matchAndExtract(String pattern, RouteMatcher.Route route) {
+            if (route instanceof FastRoute) {
+                PathPattern.PathMatchInfo info = getPattern(pattern)
+                        .matchAndExtract(((FastRoute) route).pathContainer);
+                return info != null ? info.getUriVariables() : null;
+            }
+            return super.matchAndExtract(pattern, route);
+        }
+
+        @Override
+        public boolean isPattern(String route) {
+            return getPattern(route).hasPatternSyntax();
+        }
+
+        @Override
+        public String combine(String pattern1, String pattern2) {
+            return getPattern(pattern1).combine(getPattern(pattern2)).getPatternString();
+        }
+
+        @Override
+        public Comparator<String> getPatternComparator(RouteMatcher.Route route) {
+            return Comparator.comparing(this::getPattern);
+        }
+
+        private PathPattern getPattern(String pattern) {
+            PathPattern cached = patterns.get(pattern);
+            if (cached != null) {
+                return cached;
+            }
+            PathPattern parsed = parser.parse(pattern);
+            PathPattern existing = patterns.putIfAbsent(pattern, parsed);
+            return existing != null ? existing : parsed;
+        }
+
+        private static final class FastRoute implements RouteMatcher.Route {
+
+            private final PathContainer pathContainer;
+
+            private FastRoute(PathContainer pathContainer) {
+                this.pathContainer = pathContainer;
+            }
+
+            @Override
+            public String value() {
+                return pathContainer.value();
+            }
+
+            @Override
+            public String toString() {
+                return value();
+            }
+        }
     }
 
     public static RouteMatcher getPathRouteMatcher() {
