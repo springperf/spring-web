@@ -109,16 +109,13 @@ class HandlerInterceptorWrapperTest {
     }
 
     @Test
-    void afterCompletion_withNullThrowable_createsNestedServletException() throws Exception {
+    void afterCompletion_withNullThrowable_delegatesNull() throws Exception {
         setupRequestAttributes();
 
         HandlerInterceptorWrapper wrapper = new HandlerInterceptorWrapper(springInterceptor);
         wrapper.afterCompletion(serverRequest, serverResponse, "handler", null);
 
-        verify(springInterceptor).afterCompletion(eq(servletRequest), eq(servletResponse), eq("handler"), exceptionCaptor.capture());
-        Exception captured = exceptionCaptor.getValue();
-        assertInstanceOf(org.springframework.web.util.NestedServletException.class, captured);
-        assertNull(captured.getCause());
+        verify(springInterceptor).afterCompletion(servletRequest, servletResponse, "handler", null);
     }
 
     @Test
