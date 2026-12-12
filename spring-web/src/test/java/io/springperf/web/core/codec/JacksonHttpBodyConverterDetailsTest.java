@@ -7,16 +7,20 @@ import static org.mockito.Mockito.*;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.lang.reflect.Method;
 import java.lang.reflect.Type;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.json.MappingJacksonValue;
+import org.springframework.web.method.HandlerMethod;
 
 import com.fasterxml.jackson.annotation.JsonView;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
 
 import io.springperf.web.context.WebContext;
 import io.springperf.web.core.mapping.PathMappingContext;
@@ -74,6 +78,13 @@ class JacksonHttpBodyConverterDetailsTest {
 
         public Object getSelf() {
             return self;
+        }
+    }
+
+    static class ViewController {
+        @JsonView(ViewA.class)
+        public ViewDto view() {
+            return null;
         }
     }
 
@@ -153,6 +164,53 @@ class JacksonHttpBodyConverterDetailsTest {
                 null);
         String json = new String(out.toByteArray(), StandardCharsets.UTF_8);
         assertTrue(json.contains("\"name\":\"perf\""));
+    }
+
+    @Test
+    void write_reusesCachedDefaultObjectWriter() throws Exception {
+        ObjectMapper mapper = spy(new ObjectMapper());
+        JacksonHttpBodyConverter c = new JacksonHttpBodyConverter(mapper);
+        c.write(new Dto("one"), (Type) Dto.class, MediaType.APPLICATION_JSON,
+                outputMessage(new ByteArrayOutputStream()), mockReq(), mockResp(), null);
+        c.write(new Dto("two"), (Type) Dto.class, MediaType.APPLICATION_JSON,
+                outputMessage(new ByteArrayOutputStream()), mockReq(), mockResp(), null);
+
+        verify(mapper, times(1)).writer();
+    }
+
+    @Test
+    void write_rebuildsCachedObjectWriterAfterMapperReconfiguration() throws Exception {
+        ObjectMapper mapper = spy(new ObjectMapper());
+        JacksonHttpBodyConverter c = new JacksonHttpBodyConverter(mapper);
+        ByteArrayOutputStream compact = new ByteArrayOutputStream();
+        c.write(new Dto("one"), (Type) Dto.class, MediaType.APPLICATION_JSON, outputMessage(compact), mockReq(),
+                mockResp(), null);
+
+        mapper.enable(SerializationFeature.INDENT_OUTPUT);
+        ByteArrayOutputStream indented = new ByteArrayOutputStream();
+        c.write(new Dto("two"), (Type) Dto.class, MediaType.APPLICATION_JSON, outputMessage(indented), mockReq(),
+                mockResp(), null);
+
+        assertFalse(new String(compact.toByteArray(), StandardCharsets.UTF_8).contains("\n"));
+        assertTrue(new String(indented.toByteArray(), StandardCharsets.UTF_8).contains("\n"),
+                "运行期修改 mapper 配置后应重建 ObjectWriter");
+        verify(mapper, times(2)).writer();
+    }
+
+    @Test
+    void write_reusesCachedViewObjectWriter() throws Exception {
+        ObjectMapper mapper = spy(new ObjectMapper());
+        JacksonHttpBodyConverter c = new JacksonHttpBodyConverter(mapper);
+        Method method = ViewController.class.getMethod("view");
+        PathMappingContext mapping = new PathMappingContext(new HandlerMethod(new ViewController(), method),
+                Collections.emptyList(), "/v");
+
+        c.write(new ViewDto("visible", "hidden"), (Type) ViewDto.class, MediaType.APPLICATION_JSON,
+                outputMessage(new ByteArrayOutputStream()), mockReq(), mockResp(), mapping);
+        c.write(new ViewDto("visible2", "hidden2"), (Type) ViewDto.class, MediaType.APPLICATION_JSON,
+                outputMessage(new ByteArrayOutputStream()), mockReq(), mockResp(), mapping);
+
+        verify(mapper, times(1)).writerWithView(ViewA.class);
     }
 
     @Test

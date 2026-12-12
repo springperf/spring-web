@@ -55,8 +55,9 @@ public class HandlerInterceptorWrapper implements HandlerInterceptor {
         HttpServletResponse servletResponse = extractResponse(request);
         if (servletRequest == null || servletResponse == null)
             return;
-        interceptor.afterCompletion(servletRequest, servletResponse, handler,
-                ex instanceof Exception ? (Exception) ex : new NestedServletException("Handler dispatch failed", ex));
+        Exception exception = ex == null ? null
+                : (ex instanceof Exception ? (Exception) ex : new NestedServletException("Handler dispatch failed", ex));
+        interceptor.afterCompletion(servletRequest, servletResponse, handler, exception);
     }
 
     @Override

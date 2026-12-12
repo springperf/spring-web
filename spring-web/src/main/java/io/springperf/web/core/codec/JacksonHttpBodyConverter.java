@@ -1,12 +1,15 @@
 package io.springperf.web.core.codec;
 
 import com.fasterxml.jackson.annotation.JsonView;
+import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectWriter;
+import com.fasterxml.jackson.databind.SerializationConfig;
 import com.fasterxml.jackson.databind.exc.InvalidDefinitionException;
 import com.fasterxml.jackson.databind.ser.FilterProvider;
+import com.fasterxml.jackson.databind.ser.SerializerFactory;
 import io.springperf.web.context.BaseWebComponent;
 import io.springperf.web.core.mapping.MappingCacheKey;
 import io.springperf.web.core.mapping.PathMappingContext;
@@ -58,6 +61,14 @@ public class JacksonHttpBodyConverter extends BaseWebComponent implements HttpBo
     private static final Class<?> NO_JSON_VIEW = Void.class;
 
     private ObjectMapper mapper;
+
+    /**
+     * ObjectWriter 是不可变/线程安全的；缓存默认和最近 JsonView 的 writer，避免每响应调用
+     * mapper.writer()/writerWithView() 重新创建 ObjectWriter。缓存同时校验 mapper/config/factory/
+     * serializerFactory 身份，运行期重新配置 mapper 后自动重建，避免固化旧序列化配置。
+     */
+    private volatile CachedWriter defaultWriter;
+    private volatile CachedWriter viewWriter;
 
     public JacksonHttpBodyConverter() {
     }
@@ -271,12 +282,10 @@ public class JacksonHttpBodyConverter extends BaseWebComponent implements HttpBo
         }
 
         ObjectMapper writeMapper = getWriteObjectMapper(request, mappingContext);
-        ObjectWriter writer;
-        if (viewClass != null) {
-            writer = writeMapper.writerWithView(viewClass);
-        } else {
-            writer = resolveWriter(writeMapper, mappingContext);
+        if (viewClass == null && mappingContext != null) {
+            viewClass = resolveJsonViewClass(mappingContext);
         }
+        ObjectWriter writer = cachedWriter(writeMapper, viewClass);
         if (filters != null) {
             writer = writer.with(filters);
         }
@@ -290,14 +299,48 @@ public class JacksonHttpBodyConverter extends BaseWebComponent implements HttpBo
         }
     }
 
-    private ObjectWriter resolveWriter(ObjectMapper writeMapper, @Nullable PathMappingContext mappingContext) {
-        if (mappingContext == null)
-            return writeMapper.writer();
-        Class<?> viewClass = resolveJsonViewClass(mappingContext);
-        if (viewClass != null) {
-            return writeMapper.writerWithView(viewClass);
+    private ObjectWriter cachedWriter(ObjectMapper writeMapper, @Nullable Class<?> viewClass) {
+        SerializationConfig config = writeMapper.getSerializationConfig();
+        JsonFactory factory = writeMapper.getFactory();
+        SerializerFactory serializerFactory = writeMapper.getSerializerFactory();
+        CachedWriter cached = viewClass == null ? defaultWriter : viewWriter;
+        if (cached != null && cached.matches(writeMapper, config, factory, serializerFactory, viewClass)) {
+            return cached.writer;
         }
-        return writeMapper.writer();
+        ObjectWriter writer = viewClass != null ? writeMapper.writerWithView(viewClass) : writeMapper.writer();
+        CachedWriter created = new CachedWriter(writeMapper, config, factory, serializerFactory, viewClass, writer);
+        if (viewClass == null) {
+            defaultWriter = created;
+        } else {
+            viewWriter = created;
+        }
+        return writer;
+    }
+
+    private static final class CachedWriter {
+
+        private final ObjectMapper mapper;
+        private final SerializationConfig config;
+        private final JsonFactory factory;
+        private final SerializerFactory serializerFactory;
+        private final Class<?> viewClass;
+        private final ObjectWriter writer;
+
+        private CachedWriter(ObjectMapper mapper, SerializationConfig config, JsonFactory factory,
+                SerializerFactory serializerFactory, @Nullable Class<?> viewClass, ObjectWriter writer) {
+            this.mapper = mapper;
+            this.config = config;
+            this.factory = factory;
+            this.serializerFactory = serializerFactory;
+            this.viewClass = viewClass;
+            this.writer = writer;
+        }
+
+        private boolean matches(ObjectMapper mapper, SerializationConfig config, JsonFactory factory,
+                SerializerFactory serializerFactory, @Nullable Class<?> viewClass) {
+            return this.mapper == mapper && this.config == config && this.factory == factory
+                    && this.serializerFactory == serializerFactory && this.viewClass == viewClass;
+        }
     }
 
     private Class<?> resolveJsonViewClass(PathMappingContext mappingContext) {
