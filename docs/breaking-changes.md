@@ -13,7 +13,7 @@
 
 | 版本 | 日期 | 主题 |
 |------|------|------|
-| **3.5.9** | 未发布 | 派发类型感知的 Filter 链与动态 Filter 派发声明、`forward:` 视图与 Flash/RedirectAttributes、Spring MVC 视图/内容协商桥接；视图后缀与协商模板命名对齐 Spring MVC，异步与 Filter 部分公开签名调整 |
+| **3.5.9** | 未发布 | 派发类型感知的 Filter 链与动态 Filter 派发声明、`forward:` 视图与 Flash/RedirectAttributes、Spring MVC 视图/内容协商桥接；视图后缀与协商模板命名对齐 Spring MVC，异步与 Filter 部分公开签名调整；响应基类受保护状态字段、请求/交换属性只读与懒创建契约调整 |
 | **4.1.8** | 2026-11-27 | 同步 3.5.8 变更到 Boot 4.1 基线（并新增 Boot 4.2 可选兼容）；Servlet 规范语义收紧、动态注册生效、批处理默认 2ms 攒批窗口、重复 `startAsync` 与日期头解析抛异常 |
 | **2.7.8** | 2026-11-26 | 支持的 Spring Boot 收敛为 2.7.x；预设 `Content-Type` 与返回值类型不匹配时改为显式失败 |
 | **3.5.8** | 2026-11-25（预计） | Servlet 规范语义收紧并真正实现动态注册；批处理默认启用 2ms 攒批窗口；重复 `startAsync` 与日期头解析改为抛异常 |
@@ -33,6 +33,10 @@
 | Servlet Filter 在框架异步结果链的参与 | 3.5.8 异步结果写回直接由 `DispatcherHandler#asyncDispatch` 处理，不经过 Filter 链 | 异步结果链改由 `WebFilterRegistry#doAsyncFilter` 执行：Servlet Filter 适配器默认参与（不受声明的 `dispatcherTypes` 影响），原生 `WebFilter` 默认不参与。**迁移**：确认现有 Servlet Filter 可重复用于异步结果写回且幂等；不希望参与的过滤逻辑改写为原生 `WebFilter` 并覆盖 `runOnAsyncResultDispatch()` 返回 `false` |
 | Thymeleaf 视图后缀与协商模板命名 | 带可识别扩展名的视图名（如 `home.json`）会因引擎二次拼后缀/存在性探测不一致，协商相关命名未统一 | 带可识别扩展名（`.html`/`.json`/`.js`/`.css`/`.xml` 等）的视图名按原名解析、不再追加 `spring.thymeleaf.suffix`；内容协商模板按「视图名.扩展名」定位（如 `templates/home.json`），模板模式按最终扩展名决定。**迁移**：若此前依赖 `home.json.html` 之类文件或非标准扩展名写法，将模板改名为对应完整视图名文件；普通无后缀视图名行为不变 |
 | `WebMvcConfigurer#configureViewResolvers` / `#configureContentNegotiation` | 不支持：桥接层忽略这些回调，自定义 `ViewResolver` 或媒体类型映射不生效 | 通过 `WebMvcConfigurerBridge` 桥接并实际参与视图解析与内容协商（`SpringViewResolverAdapter` / `ContentNegotiationConfigurer`）。**迁移**：检查项目中原本可能被忽略的这两个回调配置，确认其 `ViewResolver` 顺序与 `mediaTypes`/`ignoreAcceptHeader`/`favorParameter` 设置符合预期 |
+| `BaseWebServerHttpResponse` 的 `handled` / `committed` / `streaming` / `streamCompleted` 字段 | `protected AtomicBoolean`（`streaming` / `streamCompleted` 为 `protected final`），外部子类可直接调用 `get/set/compareAndSet` | 改为 `protected volatile int`（`handled` / `committed` / `streamCompleted`）与 `protected volatile boolean`（`streaming`），新增 `protected void markStreaming()`；并发 CAS/可见性语义不变。**迁移**：外部子类不要直接访问字段，改用 `isHandled()`/`setHandled()`/`resetHandled()`、`isCommitted()`/`setCommitted()`、`isStreaming()`/`markStreaming()`、`markStreamCompleted()`/`isStreamCompleted()`；仅继承且不直接访问字段的代码无需修改 |
+| `PerfWebRequest#getParameterMap()` / `getParameterValues(String)` | 每次返回新的可变 `HashMap` 副本与独立 `String[]` 数组（缺失参数返回新的空数组） | `getParameterMap()` 在 `WebServerHttpRequest#getParameterMapArray()` 可用时直接复用请求级缓存的不可修改 Map（值数组共享），不可用时仍回退副本；`getParameterValues(String)` 仍按参数复制，缺失值返回共享空数组。**迁移**：按只读使用返回值，需要修改时自行复制；自定义 `WebServerHttpRequest` 需保证 `getParameterMapArray()` 与 `getParameterMap()` 的键值一致 |
+| `PerfWebExchange.exchangeAttrs`（protected） | `protected final Map<String, Object>`，构造期即创建空 `HashMap`，始终非 null | 改为懒创建的 `protected Map<String, Object>`，首次通过 `getAttributeMap()` / `getAllAttributeNames()` / `setAttributeValue()` 等访问前为 `null`；`getAttributeValue()` / `containsAttribute()` / `getAttributeCount()` 在未创建时按空处理。**迁移**：外部子类不要直接读写该字段，改用 `getAttributeMap()` / `getAttributeValue()` / `setAttributeValue()` / `removeAttribute()` |
+| `spring.beetl.cache=true` 时的模板修改检查 | `ClasspathResourceLoader.autoCheck` 默认开启，每次 `getTemplate` 调用 `Resource#isModified`（`File.lastModified`），替换 `.btl` 文件后无需清缓存即可自动重新加载 | `cache=true` 时关闭 `autoCheck`，`cache=false` 保留自动检测；运行期替换/热改模板需调用 `BeetlViewResolver#invalidateCache()`（或 `ViewResolverRegistry#invalidateViewCaches()`），或设置 `spring.beetl.cache=false`。**迁移**：依赖自动热加载的项目改用 `cache=false`，或在模板发布后显式清理视图缓存 |
 
 ---
 ## [4.1.8] - 2026-11-27
