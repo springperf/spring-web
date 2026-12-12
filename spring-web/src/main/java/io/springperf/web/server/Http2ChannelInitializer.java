@@ -9,7 +9,6 @@ import java.util.List;
 import io.netty.buffer.ByteBuf;
 import io.netty.channel.*;
 import io.netty.channel.socket.SocketChannel;
-import io.netty.handler.codec.http.HttpObjectAggregator;
 import io.netty.handler.codec.http.HttpServerCodec;
 import io.netty.handler.codec.http2.Http2FrameCodec;
 import io.netty.handler.codec.http2.Http2FrameCodecBuilder;
@@ -20,6 +19,7 @@ import io.netty.handler.ssl.ApplicationProtocolNegotiationHandler;
 import io.netty.handler.ssl.SslContext;
 import io.netty.handler.stream.ChunkedWriteHandler;
 import io.springperf.web.http.BackpressureHandler;
+import io.springperf.web.http.support.PerfHttpObjectAggregator;
 import io.springperf.web.http.support.SupportMultipartAggregator;
 
 public class Http2ChannelInitializer extends ChannelInitializer<SocketChannel> {
@@ -256,7 +256,7 @@ public class Http2ChannelInitializer extends ChannelInitializer<SocketChannel> {
                     multipartConfig.getMaxFileSize(), multipartConfig.getFileSizeThreshold(),
                     multipartConfig.getLocation()));
         } else {
-            p.addLast(new HttpObjectAggregator(maxContentLength));
+            p.addLast(new PerfHttpObjectAggregator(maxContentLength));
         }
     }
 
@@ -320,7 +320,7 @@ public class Http2ChannelInitializer extends ChannelInitializer<SocketChannel> {
                         multipartConfig.getMaxFileSize(), multipartConfig.getFileSizeThreshold(),
                         multipartConfig.getLocation()));
             } else {
-                p.addLast(new HttpObjectAggregator(maxContentLength));
+                p.addLast(new PerfHttpObjectAggregator(maxContentLength));
             }
             p.addLast(BackpressureHandler.INSTANCE);
             // 同上：keep-alive handler 需在 httpHandler 之前（见 initChannel 注释）
@@ -399,7 +399,7 @@ public class Http2ChannelInitializer extends ChannelInitializer<SocketChannel> {
                             multipartConfig.getMaxFileSize(), multipartConfig.getFileSizeThreshold(),
                             multipartConfig.getLocation()));
                 } else {
-                    p.addLast(new HttpObjectAggregator(maxContentLength));
+                    p.addLast(new PerfHttpObjectAggregator(maxContentLength));
                 }
                 for (ChannelHandler h : afterAggregatorHandlers) {
                     p.addLast(h);

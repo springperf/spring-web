@@ -9,7 +9,7 @@ import io.netty.handler.codec.DecoderException;
 import io.netty.handler.codec.TooLongFrameException;
 import io.netty.handler.codec.http.*;
 
-public class SupportMultipartAggregator extends HttpObjectAggregator {
+public class SupportMultipartAggregator extends PerfHttpObjectAggregator {
 
     // multipart 状态
     private SupportMultipartResolver multipart;
@@ -133,7 +133,7 @@ public class SupportMultipartAggregator extends HttpObjectAggregator {
                 return;
             }
         }
-        // 3. 非 multipart，沿用 HttpObjectAggregator
+        // 3. 非 multipart，沿用父类聚合（无体 GET 走 PerfHttpObjectAggregator 轻量 FullHttpRequest 快路径）
         super.decode(ctx, msg, out);
     }
 

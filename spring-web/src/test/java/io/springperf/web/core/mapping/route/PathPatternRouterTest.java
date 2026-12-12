@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.util.RouteMatcher;
 
 import io.springperf.web.core.mapping.PathMappingContext;
 import io.springperf.web.core.mapping.match.Matcher;
@@ -154,6 +155,59 @@ class PathPatternRouterTest {
 
         // 首次 route 已把解析结果缓存到 ROUTE_REQUEST_ATTRIBUTE，第二次不再解析路径
         verify(req, times(1)).getPath();
+    }
+
+    @Test
+    void getRoute_acrossRequests_reusesParsedRoute() {
+        PathMappingContext ctx = mockCtx("/api/{id}");
+        PathPatternRouter router = new PathPatternRouter(new SimpleRouter(ctx));
+        WebServerHttpRequest req1 = createMockRequest("/api/123");
+        WebServerHttpRequest req2 = createMockRequest("/api/123");
+
+        RouteMatcher.Route route1 = router.getRoute(req1);
+        RouteMatcher.Route route2 = router.getRoute(req2);
+
+        assertSame(route1, route2, "相同 path 跨请求应复用不可变 route");
+        verify(req1, times(1)).getPath();
+        verify(req2, times(1)).getPath();
+    }
+
+    @Test
+    void route_repeatedPath_reusesUnmodifiableUriVariableMap() {
+        PathMappingContext ctx = mockCtx("/api/{id}");
+        PathPatternRouter router = new PathPatternRouter(new SimpleRouter(ctx));
+        WebServerHttpRequest req1 = createMockRequest("/api/123");
+        WebServerHttpRequest req2 = createMockRequest("/api/123");
+
+        assertNotNull(router.route(req1));
+        assertNotNull(router.route(req2));
+        Map<String, String> map1 = PathPatternRouter.getUriVariableMap(req1);
+        Map<String, String> map2 = PathPatternRouter.getUriVariableMap(req2);
+
+        assertEquals("123", map1.get("id"));
+        assertSame(map1, map2, "重复 path 应复用只读 uriVariables Map");
+        assertThrows(UnsupportedOperationException.class, () -> map1.put("x", "y"),
+                "缓存 Map 必须保持只读语义");
+    }
+
+    @Test
+    void getRoute_customRouteMatcher_keepsOriginalPerRequestParsing() throws Exception {
+        PathMappingContext ctx = mockCtx("/api/test");
+        PathPatternRouter router = new PathPatternRouter(new SimpleRouter(ctx));
+        RouteMatcher customMatcher = mock(RouteMatcher.class);
+        RouteMatcher.Route route1 = mock(RouteMatcher.Route.class);
+        RouteMatcher.Route route2 = mock(RouteMatcher.Route.class);
+        when(customMatcher.parseRoute("/api/test")).thenReturn(route1, route2);
+
+        java.lang.reflect.Field field = PathPatternRouter.class.getDeclaredField("routeMatcher");
+        field.setAccessible(true);
+        field.set(router, customMatcher);
+
+        WebServerHttpRequest req1 = createMockRequest("/api/test");
+        WebServerHttpRequest req2 = createMockRequest("/api/test");
+        assertSame(route1, router.getRoute(req1));
+        assertSame(route2, router.getRoute(req2), "自定义 RouteMatcher 不应共享默认缓存");
+        verify(customMatcher, times(2)).parseRoute("/api/test");
     }
 
     @Test

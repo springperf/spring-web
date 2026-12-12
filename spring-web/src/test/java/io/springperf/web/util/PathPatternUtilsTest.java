@@ -4,8 +4,11 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.util.RouteMatcher;
+import org.springframework.web.util.pattern.PathPatternRouteMatcher;
 
 import io.springperf.web.util.support.ContainmentResult;
 
@@ -272,5 +275,84 @@ class PathPatternUtilsTest {
     void comparePathRuleSpecificity_sameSpecificity_keepsOrder() {
         // 同特异性（同段位同为变量/通配符）→ 0，由稳定排序保持注册顺序
         assertEquals(0, PathPatternUtils.comparePathRuleSpecificity("/user/{a}", "/user/{b}"));
+    }
+
+    @Test
+    void getPatternRoute_samePath_returnsSharedImmutableRoute() {
+        String path = "/api/users/42;role=admin";
+        RouteMatcher.Route first = PathPatternUtils.getPatternRoute(path);
+        RouteMatcher.Route second = PathPatternUtils.getPatternRoute(path);
+
+        assertSame(first, second, "同 path 应跨请求复用同一个不可变 route");
+        assertEquals(path, first.value());
+        Map<String, String> vars = PathPatternUtils.getFastPatternRouteMatcher()
+                .matchAndExtract("/api/users/{id}", first);
+        assertEquals("42", vars.get("id"), "矩阵参数与路径变量语义应保持不变");
+    }
+
+    @Test
+    void getPatternRoute_differentPath_returnsIndependentRoute() {
+        RouteMatcher.Route first = PathPatternUtils.getPatternRoute("/api/users/1");
+        RouteMatcher.Route second = PathPatternUtils.getPatternRoute("/api/users/2");
+
+        assertNotSame(first, second);
+        assertEquals("/api/users/1", first.value());
+        assertEquals("/api/users/2", second.value());
+    }
+
+    @Test
+    void getPatternRoute_tooLongPath_skipsCache() {
+        StringBuilder path = new StringBuilder("/api/");
+        for (int i = 0; i < 600; i++) {
+            path.append('a');
+        }
+        String longPath = path.toString();
+
+        RouteMatcher.Route first = PathPatternUtils.getPatternRoute(longPath);
+        RouteMatcher.Route second = PathPatternUtils.getPatternRoute(longPath);
+        assertNotSame(first, second, "超长 path 不应进入跨请求缓存");
+        assertEquals(longPath, first.value());
+    }
+
+    @Test
+    void getPatternRoute_encodedAndWildcardSemantics_matchSpringPathPattern() {
+        RouteMatcher fastMatcher = PathPatternUtils.getFastPatternRouteMatcher();
+        RouteMatcher.Route route = PathPatternUtils.getPatternRoute("/api/%E4%B8%AD%E6%96%87/42");
+        Map<String, String> vars = fastMatcher.matchAndExtract("/api/{name}/{id}", route);
+
+        assertEquals("中文", vars.get("name"), "UTF-8 路径段解码应与 Spring PathPattern 一致");
+        assertEquals("42", vars.get("id"));
+        assertTrue(fastMatcher.match("/api/{name}/{id}", route));
+    }
+
+    @Test
+    void publicPatternRouteMatcher_routeAcceptedByOtherNativeMatcher() {
+        RouteMatcher first = PathPatternUtils.getPatternRouteMatcher();
+        RouteMatcher second = new PathPatternRouteMatcher(PathPatternUtils.getParser());
+        RouteMatcher.Route route = first.parseRoute("/api/123");
+
+        assertTrue(second.match("/api/{id}", route), "公开 matcher 的 route 必须保持原生跨实例兼容");
+        assertEquals("123", second.matchAndExtract("/api/{id}", route).get("id"));
+    }
+
+    @Test
+    void fastPatternRouteMatcher_handlesNativeMatcherProducedRoute() {
+        RouteMatcher parentMatcher = new PathPatternRouteMatcher(PathPatternUtils.getParser());
+        RouteMatcher.Route parentRoute = parentMatcher.parseRoute("/api/123");
+
+        RouteMatcher fastMatcher = PathPatternUtils.getFastPatternRouteMatcher();
+        assertTrue(fastMatcher.match("/api/{id}", parentRoute));
+        assertEquals("123", fastMatcher.matchAndExtract("/api/{id}", parentRoute).get("id"));
+    }
+
+    @Test
+    void patternRouteMatcher_patternOperationsRemainSemantics() {
+        RouteMatcher matcher = PathPatternUtils.getPatternRouteMatcher();
+        assertTrue(matcher.isPattern("/api/{id}"));
+        assertFalse(matcher.isPattern("/api/users"));
+        assertEquals("/api/users/{id}", matcher.combine("/api", "/users/{id}"));
+        RouteMatcher.Route stockRoute = matcher.parseRoute("/api/users");
+        assertTrue(matcher.getPatternComparator(stockRoute).compare(
+                "/api/users/{id}", "/api/users/*") < 0);
     }
 }
