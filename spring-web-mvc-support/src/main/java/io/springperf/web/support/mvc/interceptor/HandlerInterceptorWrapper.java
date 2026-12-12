@@ -55,11 +55,13 @@ public class HandlerInterceptorWrapper implements HandlerInterceptor {
         HttpServletResponse servletResponse = extractResponse(request);
         if (servletRequest == null || servletResponse == null)
             return;
-        interceptor.afterCompletion(servletRequest, servletResponse, handler,
-                // Spring 7 移除了 org.springframework.web.util.NestedServletException；
-                // 改用其父类 jakarta.servlet.ServletException —— 两版本都存在，语义一致
-                // （把非 Exception 的 Throwable（Error）包成异常以满足 afterCompletion 的入参类型）。
-                ex instanceof Exception ? (Exception) ex : new ServletException("Handler dispatch failed", ex));
+        // Spring 7 移除了 org.springframework.web.util.NestedServletException；
+        // 改用其父类 jakarta.servlet.ServletException —— 两版本都存在，语义一致
+        // （把非 Exception 的 Throwable（Error）包成异常以满足 afterCompletion 的入参类型）。
+        Exception exception = ex == null ? null
+                : (ex instanceof Exception ? (Exception) ex
+                        : new ServletException("Handler dispatch failed", ex));
+        interceptor.afterCompletion(servletRequest, servletResponse, handler, exception);
     }
 
     @Override
