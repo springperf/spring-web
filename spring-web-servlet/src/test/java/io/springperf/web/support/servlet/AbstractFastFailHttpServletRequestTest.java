@@ -213,6 +213,19 @@ class AbstractFastFailHttpServletRequestTest {
     }
 
     @Test
+    void servlet6IdentityMethods_lazilyGeneratedOnFirstAccess() throws Exception {
+        AbstractFastFailHttpServletRequest fresh = new AbstractFastFailHttpServletRequest() {
+        };
+        java.lang.reflect.Field requestIdField = AbstractFastFailHttpServletRequest.class.getDeclaredField("requestId");
+        requestIdField.setAccessible(true);
+        assertNull(requestIdField.get(fresh), "构造期不应预生成 requestId");
+        String id = fresh.getRequestId();
+        assertNotNull(id);
+        assertEquals(id, fresh.getProtocolRequestId());
+        assertEquals(id, fresh.getServletConnection().getConnectionId());
+    }
+
+    @Test
     void getServletConnection_reportsConnectionInfo() {
         jakarta.servlet.ServletConnection connection = request.getServletConnection();
         assertNotNull(connection);
