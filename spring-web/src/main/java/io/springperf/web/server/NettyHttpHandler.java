@@ -188,18 +188,24 @@ public class NettyHttpHandler extends ChannelInboundHandlerAdapter {
     /**
      * 注册「响应写入完成」回调，用于解除连接的处理中标记并按序处理已排队的 pipelined 请求。
      */
-    private void registerPipeliningCompletion(ChannelHandlerContext ctx, WebServerHttpResponse resp, ChannelAttrs attrs) {
-        resp.addWriteRespEventListener(new WriteRespEventListener() {
-            @Override
-            public void completeSuccessCallback() {
-                drainPipelined(ctx, attrs);
-            }
+    private void registerPipeliningCompletion(ChannelHandlerContext ctx, WebServerHttpResponse resp,
+            ChannelAttrs attrs) {
+        WriteRespEventListener listener = attrs.pipeliningCompletionListener;
+        if (listener == null) {
+            listener = new WriteRespEventListener() {
+                @Override
+                public void completeSuccessCallback() {
+                    drainPipelined(ctx, attrs);
+                }
 
-            @Override
-            public void completeErrorCallback(Throwable throwable) {
-                drainPipelined(ctx, attrs);
-            }
-        });
+                @Override
+                public void completeErrorCallback(Throwable throwable) {
+                    drainPipelined(ctx, attrs);
+                }
+            };
+            attrs.pipeliningCompletionListener = listener;
+        }
+        resp.addWriteRespEventListener(listener);
     }
 
     @Override
