@@ -408,7 +408,8 @@ public class HttpBodyCodecRegistry extends WebComponentContainer {
         // 省去对每个 supported 的 getMostSpecificMediaType 调用，仅按 isBetterMatch 在 acceptable 间选优。
         if (isAllConcrete(acceptableTypes)) {
             MediaType best = null;
-            for (MediaType acceptable : acceptableTypes) {
+            for (int i = 0, n = acceptableTypes.size(); i < n; i++) {
+                MediaType acceptable = acceptableTypes.get(i);
                 if (isCompatibleWithAny(acceptable, supportedTypes)
                         && (best == null || isBetterMatch(acceptable, best))) {
                     best = acceptable;
@@ -417,8 +418,10 @@ public class HttpBodyCodecRegistry extends WebComponentContainer {
             return best;
         }
         MediaType best = null;
-        for (MediaType acceptable : acceptableTypes) {
-            for (MediaType supported : supportedTypes) {
+        for (int i = 0, aSize = acceptableTypes.size(); i < aSize; i++) {
+            MediaType acceptable = acceptableTypes.get(i);
+            for (int j = 0, sSize = supportedTypes.size(); j < sSize; j++) {
+                MediaType supported = supportedTypes.get(j);
                 if (acceptable.isCompatibleWith(supported)) {
                     MediaType result = getMostSpecificMediaType(acceptable, supported);
                     // 只保留可用候选：concrete，或 */*、application/*（可映射为 JSON）。
@@ -436,8 +439,8 @@ public class HttpBodyCodecRegistry extends WebComponentContainer {
     }
 
     private static boolean isAllConcrete(List<MediaType> types) {
-        for (MediaType type : types) {
-            if (!type.isConcrete()) {
+        for (int i = 0, n = types.size(); i < n; i++) {
+            if (!types.get(i).isConcrete()) {
                 return false;
             }
         }
@@ -445,8 +448,8 @@ public class HttpBodyCodecRegistry extends WebComponentContainer {
     }
 
     private static boolean isCompatibleWithAny(MediaType acceptable, List<MediaType> supportedTypes) {
-        for (MediaType supported : supportedTypes) {
-            if (acceptable.isCompatibleWith(supported)) {
+        for (int i = 0, n = supportedTypes.size(); i < n; i++) {
+            if (acceptable.isCompatibleWith(supportedTypes.get(i))) {
                 return true;
             }
         }

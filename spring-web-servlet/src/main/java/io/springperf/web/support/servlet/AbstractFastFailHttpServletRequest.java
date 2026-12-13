@@ -13,7 +13,25 @@ import java.util.concurrent.atomic.AtomicLong;
 public abstract class AbstractFastFailHttpServletRequest implements HttpServletRequest {
 
     private static final AtomicLong REQUEST_ID_COUNTER = new AtomicLong(1);
-    private final String requestId = Long.toHexString(REQUEST_ID_COUNTER.getAndIncrement());
+    /**
+     * Servlet 6 请求标识，首次读取时才生成。绝大多数请求不会调用 getRequestId / getProtocolRequestId /
+     * getServletConnection，构造期预生成会长驻一个 String 及其 byte[]。
+     */
+    private volatile String requestId;
+
+    private String requestId() {
+        String id = requestId;
+        if (id == null) {
+            synchronized (this) {
+                id = requestId;
+                if (id == null) {
+                    id = Long.toHexString(REQUEST_ID_COUNTER.getAndIncrement());
+                    requestId = id;
+                }
+            }
+        }
+        return id;
+    }
 
     protected static UnsupportedOperationException unsupported(String method) {
         return new UnsupportedOperationException(method + " is not supported: not running in a Servlet container");
@@ -205,20 +223,21 @@ public abstract class AbstractFastFailHttpServletRequest implements HttpServletR
 
     @Override
     public String getProtocolRequestId() {
-        return requestId;
+        return requestId();
     }
 
     @Override
     public String getRequestId() {
-        return requestId;
+        return requestId();
     }
 
     @Override
     public ServletConnection getServletConnection() {
+        String id = requestId();
         return new ServletConnection() {
             @Override
             public String getConnectionId() {
-                return requestId;
+                return id;
             }
 
             @Override
@@ -228,7 +247,7 @@ public abstract class AbstractFastFailHttpServletRequest implements HttpServletR
 
             @Override
             public String getProtocolConnectionId() {
-                return requestId;
+                return id;
             }
 
             @Override
