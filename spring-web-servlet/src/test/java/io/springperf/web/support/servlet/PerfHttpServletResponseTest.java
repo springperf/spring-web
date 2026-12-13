@@ -200,6 +200,30 @@ class PerfHttpServletResponseTest {
     }
 
     @Test
+    void beforeCommit_registeredLazilyOnFirstGetWriter() throws Exception {
+        verify(response, never()).setBeforeCommit(any());
+        when(response.getCharacterEncoding()).thenReturn(StandardCharsets.UTF_8);
+        servletResponse.getWriter();
+        servletResponse.getWriter();
+        verify(response, times(1)).setBeforeCommit(any());
+    }
+
+    @Test
+    void beforeCommit_rebindThenGetWriter_registersOnNewResponseOnly() throws Exception {
+        when(response.getCharacterEncoding()).thenReturn(StandardCharsets.UTF_8);
+        servletResponse.getWriter();
+        verify(response, times(1)).setBeforeCommit(any());
+
+        WebServerHttpResponse newResponse = mock(WebServerHttpResponse.class);
+        when(newResponse.getCharacterEncoding()).thenReturn(StandardCharsets.UTF_8);
+        servletResponse.rebind(newResponse);
+        verify(newResponse, never()).setBeforeCommit(any());
+
+        servletResponse.getWriter();
+        verify(newResponse, times(1)).setBeforeCommit(any());
+    }
+
+    @Test
     void getWriter_writesToResponseBody() throws Exception {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         when(response.getBody()).thenReturn(baos);

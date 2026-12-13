@@ -190,17 +190,22 @@ public class NettyHttpHandler extends ChannelInboundHandlerAdapter {
      */
     private void registerPipeliningCompletion(ChannelHandlerContext ctx, WebServerHttpResponse resp,
             ChannelAttrs attrs) {
-        resp.addWriteRespEventListener(new WriteRespEventListener() {
-            @Override
-            public void completeSuccessCallback() {
-                drainPipelined(ctx, attrs);
-            }
+        WriteRespEventListener listener = attrs.pipeliningCompletionListener;
+        if (listener == null) {
+            listener = new WriteRespEventListener() {
+                @Override
+                public void completeSuccessCallback() {
+                    drainPipelined(ctx, attrs);
+                }
 
-            @Override
-            public void completeErrorCallback(Throwable throwable) {
-                drainPipelined(ctx, attrs);
-            }
-        });
+                @Override
+                public void completeErrorCallback(Throwable throwable) {
+                    drainPipelined(ctx, attrs);
+                }
+            };
+            attrs.pipeliningCompletionListener = listener;
+        }
+        resp.addWriteRespEventListener(listener);
     }
 
     @Override

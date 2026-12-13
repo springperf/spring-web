@@ -8,6 +8,7 @@ import io.netty.util.AttributeKey;
 import io.springperf.web.http.ConnectionContext;
 import io.springperf.web.http.NettyServerHttpRequest;
 import io.springperf.web.http.WebServerHttpResponse;
+import io.springperf.web.http.WriteRespEventListener;
 
 /**
  * 每连接的框架状态持有者（pipelining / 在途请求与响应登记 / 连接上下文 / 压缩标记与 UA）。
@@ -70,6 +71,12 @@ public final class ChannelAttrs {
 
     /** 零拷贝文件响应（writeFile/DefaultFileRegion）置位：整响应透传，不压缩。 */
     public boolean compressionSkip;
+
+    /**
+     * 响应写完成后的 pipelining 排空监听器：同一连接的所有响应复用同一实例，避免每响应分配匿名监听器。
+     * 只持有本连接的 ctx/attrs，不含请求级状态。
+     */
+    public WriteRespEventListener pipeliningCompletionListener;
 
     /** 入站请求的 User-Agent：压缩器据此做 excluded-user-agents 排除（响应头不含 UA）。 */
     public String compressionReqUa;

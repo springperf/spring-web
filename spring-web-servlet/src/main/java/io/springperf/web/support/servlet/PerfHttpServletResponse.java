@@ -52,7 +52,6 @@ public class PerfHttpServletResponse extends AbstractFastFailHttpServletResponse
     public PerfHttpServletResponse(WebServerHttpResponse response) {
         this.response = response;
         applyContainerResponseEncoding();
-        registerBeforeCommit();
     }
 
     /**
@@ -60,6 +59,9 @@ public class PerfHttpServletResponse extends AbstractFastFailHttpServletResponse
      * <p>
      * Writer 采用 Tomcat 语义（{@code autoFlush=false}）：{@code write()} 不会立即落到响应体， 若不在任何提交路径（一次性 flush / flushChunked /
      * sendError）之前把编码缓冲刷出， 未显式 flush 的写入会静默丢失。
+     * </p>
+     * <p>
+     * 仅首次 {@link #getWriter()} 时注册：JSON/字节流等不使用 Servlet Writer 的响应无需每响应分配捕获 {@code this} 的方法引用。
      * </p>
      */
     private void registerBeforeCommit() {
@@ -131,7 +133,6 @@ public class PerfHttpServletResponse extends AbstractFastFailHttpServletResponse
             // 2-32：底层响应已替换，缓存的输出流失效，下次 getOutputStream 重新创建
             this.cachedOutputStream = null;
             applyContainerResponseEncoding();
-            registerBeforeCommit();
         }
     }
 
@@ -636,6 +637,7 @@ public class PerfHttpServletResponse extends AbstractFastFailHttpServletResponse
             // 对齐 Tomcat：autoFlush=false（println 不提交，仅显式 flush()/flushBuffer() 提交），
             // flush() 覆写为「编码缓冲落响应体 + 提交并写出」（见 CommitOnFlushPrintWriter）。
             cachedWriter = new CommitOnFlushPrintWriter(cachedEncoder, this);
+            registerBeforeCommit();
         }
         return cachedWriter;
     }
