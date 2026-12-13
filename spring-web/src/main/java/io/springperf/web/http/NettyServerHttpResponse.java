@@ -3,6 +3,8 @@ package io.springperf.web.http;
 import java.io.*;
 import java.nio.channels.ClosedChannelException;
 import java.nio.channels.FileChannel;
+import java.util.Iterator;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -129,17 +131,41 @@ public class NettyServerHttpResponse extends BaseWebServerHttpResponse {
         // （HeadersUtils.getAsString，JFR 采样 13 样本/3205）。同名多值只计首个（与 get(name)
         // 语义一致）——DefaultHeaders 迭代按名字成组连续产出，用「与上一个名字相同则跳过」即可，
         // 无需额外集合。本方法在每个响应写出路径上都会被调用，属热路径。
-        String lastName = null;
-        for (java.util.Map.Entry<String, String> entry : nettyHeaders) {
-            String name = entry.getKey();
-            if (name.equals(lastName)) {
+        CharSequence lastName = null;
+        Iterator<Map.Entry<CharSequence, CharSequence>> iterator = nettyHeaders.iteratorCharSequence();
+        while (iterator.hasNext()) {
+            Map.Entry<CharSequence, CharSequence> entry = iterator.next();
+            CharSequence name = entry.getKey();
+            if (sameHeaderName(name, lastName)) {
                 continue;
             }
             lastName = name;
-            String value = entry.getValue();
+            CharSequence value = entry.getValue();
             total += name.length() + (value != null ? value.length() : 0) + 4;
         }
         return total > limit;
+    }
+
+    private static boolean sameHeaderName(CharSequence a, CharSequence b) {
+        if (a == b) {
+            return true;
+        }
+        if (b == null || a.length() != b.length()) {
+            return false;
+        }
+        for (int i = 0, n = a.length(); i < n; i++) {
+            if (a.charAt(i) != b.charAt(i)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** 写入 Content-Length 数值：0 复用字面量，正数用无字符串分配的 CharSequence 视图。 */
+    private static void setContentLength(HttpHeaders headers, long length) {
+        CharSequence value = length == 0 ? "0"
+                : (length > 0 ? new NumericHeaderValue(length) : Long.toString(length));
+        headers.set(HttpHeaderNames.CONTENT_LENGTH, value);
     }
 
     /**
@@ -148,7 +174,7 @@ public class NettyServerHttpResponse extends BaseWebServerHttpResponse {
     private void writeHeaderTooLarge() {
         HttpResponse error = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.INTERNAL_SERVER_ERROR,
                 Unpooled.EMPTY_BUFFER);
-        error.headers().set(HttpHeaderNames.CONTENT_LENGTH, 0);
+        setContentLength(error.headers(), 0);
         error.headers().set(HttpHeaderNames.CONNECTION,
                 keepAlive ? HttpHeaderValues.KEEP_ALIVE : HttpHeaderValues.CLOSE);
         ChannelFuture f = ctx.writeAndFlush(error);
@@ -396,7 +422,7 @@ public class NettyServerHttpResponse extends BaseWebServerHttpResponse {
         if (contentType != null) {
             response.headers().set(HttpHeaderNames.CONTENT_TYPE, contentType);
         }
-        response.headers().set(HttpHeaderNames.CONTENT_LENGTH, Long.valueOf(contentLength));
+        setContentLength(response.headers(), contentLength);
         response.headers().set(HttpHeaderNames.CONNECTION,
                 keepAlive ? HttpHeaderValues.KEEP_ALIVE : HttpHeaderValues.CLOSE);
         return response;
@@ -427,14 +453,14 @@ public class NettyServerHttpResponse extends BaseWebServerHttpResponse {
             response.headers().set(HttpHeaderNames.CONTENT_TYPE, contentType);
         }
         if (buf != null) {
-            response.headers().setInt(HttpHeaderNames.CONTENT_LENGTH, buf.readableBytes());
+            setContentLength(response.headers(), buf.readableBytes());
         } else if (chunked) {
             HttpUtil.setTransferEncodingChunked(response, true);
         } else {
             // 无 body 分支：已设置 Content-Length（如 HEAD 保留 body 长度、资源 HEAD 元数据）
             // 则保留；否则置 0。
             if (!response.headers().contains(HttpHeaderNames.CONTENT_LENGTH)) {
-                response.headers().setInt(HttpHeaderNames.CONTENT_LENGTH, 0);
+                setContentLength(response.headers(), 0);
             }
         }
         if (keepAlive) {
@@ -475,7 +501,7 @@ public class NettyServerHttpResponse extends BaseWebServerHttpResponse {
         if (headRequest && buf != null) {
             int bodyLength = buf.readableBytes();
             if (!nettyHeaders.contains(HttpHeaderNames.CONTENT_LENGTH)) {
-                nettyHeaders.setInt(HttpHeaderNames.CONTENT_LENGTH, bodyLength);
+                setContentLength(nettyHeaders, bodyLength);
             }
             buf.release();
             buf = null;
@@ -662,7 +688,7 @@ public class NettyServerHttpResponse extends BaseWebServerHttpResponse {
                 nettyHeaders, EmptyHttpHeaders.INSTANCE);
         // 零拷贝：nettyHeaders 即框架 headers 视图底层存储，无需逐条拷贝
         response.headers().set(HttpHeaderNames.CONTENT_TYPE, "application/octet-stream");
-        response.headers().setInt(HttpHeaderNames.CONTENT_LENGTH, data.length);
+        setContentLength(response.headers(), data.length);
         if (keepAlive) {
             response.headers().set(HttpHeaderNames.CONNECTION, HttpHeaderValues.KEEP_ALIVE);
         } else {
@@ -701,7 +727,7 @@ public class NettyServerHttpResponse extends BaseWebServerHttpResponse {
             }
             HttpResponse response = initHttpResponse(null, fileContentType, null, true);
             response.headers().remove(HttpHeaderNames.TRANSFER_ENCODING);
-            response.headers().set(HttpHeaderNames.CONTENT_LENGTH, fileLen);
+            setContentLength(response.headers(), fileLen);
             // 零拷贝文件体（DefaultFileRegion）不经 HttpObject，压缩器无法压缩；先于「首个响应头写出」置位，
             // 让压缩器在 header encode 时整响应透传。置位仅在 header 写出前发生，缩小异常窗口；
             // header future 监听兜底清除，catch 再兜底一次，确保异常路径不残留污染后续响应。
