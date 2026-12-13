@@ -2,11 +2,7 @@ package io.springperf.web.http.support;
 
 import java.util.List;
 
-import io.netty.buffer.ByteBuf;
-import io.netty.buffer.ByteBufAllocator;
-import io.netty.buffer.UnpooledHeapByteBuf;
 import io.netty.channel.ChannelHandlerContext;
-import io.netty.handler.codec.http.DefaultFullHttpRequest;
 import io.netty.handler.codec.http.FullHttpMessage;
 import io.netty.handler.codec.http.FullHttpRequest;
 import io.netty.handler.codec.http.HttpContent;
@@ -20,23 +16,13 @@ import io.netty.handler.codec.http.LastHttpContent;
 
 /**
  * 针对“无请求体”请求的轻量 {@link HttpObjectAggregator}：跳过 {@code CompositeByteBuf}、{@code AggregatedFullHttpRequest}
- * 与 header 遍历，直接构造 {@link FullHttpRequest}（空但可引用计数的内容缓冲区 + 原 headers）。
+ * 与 header 遍历，直接返回轻量 {@link FullHttpRequest} 视图（原 headers + 共享不可变空内容 + 独立引用计数）。
  * <p>
  * 仅在请求头确定没有 body（无 {@code Content-Length}/{@code Transfer-Encoding}/{@code Expect}、解码成功）时进入待定态，等待随后的
  * 空 {@code LastHttpContent} 完成；若真实收到 body（如 HTTP/2 DATA 帧或非空 Last），立即回退到父类标准聚合，保持原有语义。
  * </p>
  */
 public class PerfHttpObjectAggregator extends HttpObjectAggregator {
-
-    /** 轻量、可正常 retain/release 的空内容缓冲区（Unpooled.EMPTY_BUFFER 的 release 恒为 false）。 */
-    private static final class EmptyContentByteBuf extends UnpooledHeapByteBuf {
-
-        private static final byte[] EMPTY_BYTES = new byte[0];
-
-        private EmptyContentByteBuf(ByteBufAllocator alloc) {
-            super(alloc, EMPTY_BYTES, 0);
-        }
-    }
 
     /** 尚未见到结束 content 的无 body 候选请求。 */
     private HttpRequest pendingBodylessRequest;
@@ -72,7 +58,7 @@ public class PerfHttpObjectAggregator extends HttpObjectAggregator {
         if (isBodylessEnd(msg)) {
             pendingBodylessRequest = null;
             LastHttpContent last = (LastHttpContent) msg;
-            out.add(buildBodylessFullRequest(ctx.alloc(), pending, last.trailingHeaders()));
+            out.add(buildBodylessFullRequest(pending, last.trailingHeaders()));
             return;
         }
         if (isEmptyNonLastContent(msg)) {
@@ -109,18 +95,13 @@ public class PerfHttpObjectAggregator extends HttpObjectAggregator {
                 && !((HttpContent) msg).content().isReadable();
     }
 
-    private static FullHttpRequest buildBodylessFullRequest(ByteBufAllocator alloc, HttpRequest req,
-            HttpHeaders trailingHeaders) {
+    private static FullHttpRequest buildBodylessFullRequest(HttpRequest req, HttpHeaders trailingHeaders) {
         HttpHeaders headers = req.headers();
         // 对齐 HttpObjectAggregator.finishAggregation：缺 Content-Length 时补 0；字面量避免 Integer.toString 临时 String/[B
         if (!headers.contains(HttpHeaderNames.CONTENT_LENGTH)) {
             headers.set(HttpHeaderNames.CONTENT_LENGTH, "0");
         }
-        ByteBuf content = new EmptyContentByteBuf(alloc);
-        DefaultFullHttpRequest full = new DefaultFullHttpRequest(req.protocolVersion(), req.method(), req.uri(),
-                content, headers, trailingHeaders, false);
-        full.setDecoderResult(req.decoderResult());
-        return full;
+        return new BodylessFullHttpRequest(req, trailingHeaders);
     }
 
     @Override
