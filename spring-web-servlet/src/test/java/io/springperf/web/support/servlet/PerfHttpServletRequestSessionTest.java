@@ -292,6 +292,30 @@ class PerfHttpServletRequestSessionTest {
     }
 
     @Test
+    void getRequestedSessionId_rawUriWithoutSemicolon_skipsUriStrMaterialization() {
+        sessionManager();
+        headers("Cookie", "theme=dark");
+        when(request.getUriStrWithQuery()).thenReturn("/ctx/page?p=1");
+        CountingReq req = new CountingReq(request);
+
+        assertNull(req.getRequestedSessionId());
+        verify(request, never()).getUriStr();
+    }
+
+    @Test
+    void getRequestedSessionId_rawUriWithSemicolon_parsesUrlRewrite() {
+        sessionManager();
+        headers("Cookie", "theme=dark");
+        when(request.getUriStrWithQuery()).thenReturn("/ctx/page;jsessionid=from-url?p=1");
+        when(request.getUriStr()).thenReturn("/ctx/page;jsessionid=from-url");
+        CountingReq req = new CountingReq(request);
+
+        assertEquals("from-url", req.getRequestedSessionId());
+        assertTrue(req.isRequestedSessionIdFromURL());
+        verify(request).getUriStr();
+    }
+
+    @Test
     void getRequestedSessionId_withSessionCookie_decodesOnce() {
         sessionManager();
         headers("Cookie", "theme=dark; SESSION=sid-1");
@@ -375,6 +399,39 @@ class PerfHttpServletRequestSessionTest {
 
         HttpSession result = newReq().getSession(false);
         assertSame(session, result);
+    }
+
+    @Test
+    void getSession_true_registersFlushListenerOnceOnFirstSessionBind() {
+        PerfHttpSessionManager manager = sessionManager();
+        PerfHttpSession fresh = mock(PerfHttpSession.class);
+        when(fresh.getId()).thenReturn("fresh");
+        when(fresh.isInvalid()).thenReturn(false);
+        when(manager.createSession()).thenReturn(fresh);
+        when(webContext.getWebComponent(PerfHttpSessionManager.class)).thenReturn(manager);
+
+        WebServerHttpResponse webResponse = mock(WebServerHttpResponse.class);
+        PerfHttpServletResponse servletResp = mock(PerfHttpServletResponse.class);
+        when(servletResp.getResponse()).thenReturn(webResponse);
+        bindResponse(servletResp);
+
+        PerfHttpServletRequest req = newReq();
+        assertSame(fresh, req.getSession(true));
+        assertSame(fresh, req.getSession(true));
+
+        verify(webResponse, times(1)).addWriteRespEventListener(any());
+    }
+
+    @Test
+    void getSession_withoutBoundResponse_stillCreatesSession() {
+        PerfHttpSessionManager manager = sessionManager();
+        PerfHttpSession fresh = mock(PerfHttpSession.class);
+        when(fresh.getId()).thenReturn("fresh");
+        when(fresh.isInvalid()).thenReturn(false);
+        when(manager.createSession()).thenReturn(fresh);
+        when(webContext.getWebComponent(PerfHttpSessionManager.class)).thenReturn(manager);
+
+        assertSame(fresh, newReq().getSession(true));
     }
 
     @Test

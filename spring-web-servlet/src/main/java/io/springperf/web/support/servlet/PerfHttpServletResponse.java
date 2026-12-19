@@ -5,6 +5,7 @@ import io.netty.handler.codec.http.cookie.CookieHeaderNames;
 import io.netty.handler.codec.http.cookie.DefaultCookie;
 import io.netty.handler.codec.http.cookie.ServerCookieEncoder;
 import io.springperf.web.http.WebServerHttpResponse;
+import io.springperf.web.http.WebServerHttpResponseWrapper;
 import io.springperf.web.support.servlet.context.PerfServletContext;
 import io.springperf.web.support.servlet.context.ServletAdapterContext;
 import io.springperf.web.util.WebUtils;
@@ -64,7 +65,13 @@ public class PerfHttpServletResponse extends AbstractFastFailHttpServletResponse
      * </p>
      */
     private void registerBeforeCommit() {
-        response.setBeforeCommit(this::flushEncoderIntoBody);
+        // 提交前回调必须落到最底层的真实响应上：INCLUDE 等嵌套派发会把 PerfHttpServletResponse
+        // 临时 rebind 到屏蔽 setBeforeCommit 的响应包装器，而外层 Writer 仍依赖真实响应的回调刷出编码缓冲。
+        WebServerHttpResponse target = response;
+        while (target instanceof WebServerHttpResponseWrapper) {
+            target = ((WebServerHttpResponseWrapper) target).getResponse();
+        }
+        target.setBeforeCommit(this::flushEncoderIntoBody);
     }
 
     /**

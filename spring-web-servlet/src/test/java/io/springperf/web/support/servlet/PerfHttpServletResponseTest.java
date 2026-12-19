@@ -200,6 +200,23 @@ class PerfHttpServletResponseTest {
     }
 
     @Test
+    void beforeCommit_registersThroughBlockingWrapperOnRootResponse() throws Exception {
+        WebServerHttpResponse root = mock(WebServerHttpResponse.class);
+        when(root.getCharacterEncoding()).thenReturn(StandardCharsets.UTF_8);
+        WebServerHttpResponse blockingWrapper = new io.springperf.web.http.WebServerHttpResponseWrapper(root) {
+            @Override
+            public void setBeforeCommit(Runnable callback) {
+                // 模拟 INCLUDE 派发的阻塞包装器：在包装器上注册回调会被忽略
+            }
+        };
+
+        PerfHttpServletResponse resp = new PerfHttpServletResponse(blockingWrapper);
+        resp.getWriter();
+
+        verify(root, times(1)).setBeforeCommit(any());
+    }
+
+    @Test
     void beforeCommit_registeredLazilyOnFirstGetWriter() throws Exception {
         verify(response, never()).setBeforeCommit(any());
         when(response.getCharacterEncoding()).thenReturn(StandardCharsets.UTF_8);

@@ -141,7 +141,14 @@ class PerfHttpServletRequestDetailsTest {
     void getCookies_noHeader_empty() {
         headers("Other", "x");
         PerfHttpServletRequest servletReq = new PerfHttpServletRequest(request);
-        assertEquals(0, servletReq.getCookies().length);
+        Cookie[] cookies = servletReq.getCookies();
+        assertEquals(0, cookies.length);
+        // 无 Cookie 请求复用不可变空数组，不再每请求分配 Cookie[0]
+        WebServerHttpRequest other = mock(WebServerHttpRequest.class);
+        HttpHeaders otherHeaders = new HttpHeaders();
+        when(other.getHeaders()).thenReturn(otherHeaders);
+        Cookie[] otherCookies = new PerfHttpServletRequest(other).getCookies();
+        assertSame(cookies, otherCookies);
     }
 
     @Test
