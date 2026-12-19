@@ -325,6 +325,18 @@ public class NettyServerHttpRequest extends BaseWebServerHttpRequest {
         return headers;
     }
 
+    String getRawHeader(CharSequence name) {
+        return request.headers().get(name);
+    }
+
+    List<String> getRawHeaderValues(CharSequence name) {
+        return request.headers().getAll(name);
+    }
+
+    java.util.Set<String> getRawHeaderNames() {
+        return request.headers().names();
+    }
+
     @Override
     public URI getURI() {
         if (uri == null) {
