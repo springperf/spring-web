@@ -2,7 +2,6 @@ package io.springperf.web.http;
 
 
 import io.netty.buffer.ByteBuf;
-import io.netty.buffer.ByteBufOutputStream;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.ChannelFuture;
 import io.netty.channel.ChannelFutureListener;
@@ -30,7 +29,7 @@ import java.util.concurrent.TimeUnit;
  * ServerHttpResponse 实现
  */
 @Slf4j
-public class NettyServerHttpResponse extends BaseWebServerHttpResponse {
+public class NettyServerHttpResponse extends BaseWebServerHttpResponse implements ChannelFutureListener {
 
     /** 复用无校验 HttpHeadersFactory：避免每次响应构造都经 DefaultHttpHeadersFactory 新建工厂对象。 */
     private static final HttpHeadersFactory DEFAULT_HEADERS_FACTORY = DefaultHttpHeadersFactory.headersFactory()
@@ -73,7 +72,7 @@ public class NettyServerHttpResponse extends BaseWebServerHttpResponse {
     public NettyServerHttpResponse(WebContext webContext, ChannelHandlerContext ctx, boolean keepAlive,
             ResponseLimitConfig responseLimitConfig, long requestContentLength) {
         this(webContext, ctx, keepAlive, responseLimitConfig, requestContentLength,
-                DEFAULT_HEADERS_FACTORY.newHeaders());
+                DEFAULT_HEADERS_FACTORY.newEmptyHeaders());
     }
 
     private NettyServerHttpResponse(WebContext webContext, ChannelHandlerContext ctx, boolean keepAlive,
@@ -247,7 +246,7 @@ public class NettyServerHttpResponse extends BaseWebServerHttpResponse {
 
     @Override
     public OutputStream getBody() {
-        return new ByteBufOutputStream(getBuf());
+        return new LightweightByteBufOutputStream(getBuf());
     }
 
     /**
@@ -799,17 +798,8 @@ public class NettyServerHttpResponse extends BaseWebServerHttpResponse {
     public void addRespEventListener(ChannelFuture channelFuture, boolean isComplete) {
         if (writeRespEventListener != null) {
             if (isComplete) {
-                channelFuture.addListener(future -> {
-                    if (future.isSuccess()) {
-                        writeRespEventListener.completeSuccessCallback();
-                    } else {
-                        writeRespEventListener.completeErrorCallback(future.cause());
-                    }
-                    // 写终结（成功/失败）后兜底释放未提交 buf：
-                    // 成功路径 buf 已随 FullHttpResponse 转移给 Netty → release() 为空操作；
-                    // 写失败路径响应不会再有提交机会 → 必须在此释放，否则池化 buf 泄漏。
-                    release();
-                });
+                // 响应对象自身即监听器：完整写出路径不再为每响应创建捕获 this 的 lambda。
+                channelFuture.addListener(this);
             } else {
                 channelFuture.addListener(future -> {
                     if (future.isSuccess()) {
@@ -825,6 +815,20 @@ public class NettyServerHttpResponse extends BaseWebServerHttpResponse {
     }
 
     @Override
+    public void operationComplete(ChannelFuture future) {
+        if (writeRespEventListener != null) {
+            if (future.isSuccess()) {
+                writeRespEventListener.completeSuccessCallback();
+            } else {
+                writeRespEventListener.completeErrorCallback(future.cause());
+            }
+        }
+        // 写终结（成功/失败）后兜底释放未提交 buf：
+        // 成功路径 buf 已随 FullHttpResponse 转移给 Netty → release() 命中断言为空操作；
+        // 写失败路径响应不会再有提交机会 → 必须在此释放，否则池化 buf 泄漏。
+        release();
+    }
+
     public void runOnEventLoop(Runnable task) {
         if (ctx.executor().inEventLoop()) {
             task.run();
