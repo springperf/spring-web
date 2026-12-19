@@ -278,7 +278,7 @@ class SupportDispatcherHandlerDispatchTest {
     }
 
     @Test
-    void initContextHolders_createsServletWrappersAndRegistersFlushListener() {
+    void initContextHolders_createsServletWrappersWithoutSessionFlushListener() {
         resetThreadLocals();
         when(requestContext.getAttribute(io.springperf.web.support.servlet.ServletAttribute.getAttributeKey()))
                 .thenReturn(null);
@@ -288,7 +288,8 @@ class SupportDispatcherHandlerDispatchTest {
         assertTrue(result);
         assertNotNull(RequestContextHolder.getRequestAttributes(), "initContextHolders 应初始化 RequestContextHolder");
         assertInstanceOf(ServletRequestAttributes.class, RequestContextHolder.getRequestAttributes());
-        verify(resp).addWriteRespEventListener(any());
+        // 无会话请求不再无条件注册 flush 监听器；有 session 时由 PerfHttpServletRequest 按需注册
+        verify(resp, never()).addWriteRespEventListener(any());
     }
 
     @Test

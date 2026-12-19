@@ -42,6 +42,7 @@ import java.util.*;
 public class PerfHttpServletRequest extends AbstractFastFailHttpServletRequest {
 
     private WebServerHttpRequest request;
+    private boolean sessionFlushListenerRegistered;
     private volatile Cookie[] cookies;
     private DispatcherType dispatcherType = DispatcherType.REQUEST;
     private volatile boolean calledInputStream;
@@ -515,6 +516,9 @@ public class PerfHttpServletRequest extends AbstractFastFailHttpServletRequest {
 
     // ===================== Cookies =====================
 
+    /** 无 Cookie 请求共享的空数组：零长度数组无法被调用方修改，按请求复用不改变 Servlet 语义。 */
+    private static final Cookie[] EMPTY_COOKIES = new Cookie[0];
+
     @Override
     public Cookie[] getCookies() {
         Cookie[] result = cookies;
@@ -526,12 +530,12 @@ public class PerfHttpServletRequest extends AbstractFastFailHttpServletRequest {
         // 但删掉会破坏该容错契约（同类容错在 JsrEndpointScanner 有专门测试），故按 RCN 的
         // 已知误报处理，不删守卫。
         if (h == null) {
-            cookies = new Cookie[0];
+            cookies = EMPTY_COOKIES;
             return cookies;
         }
         String cookieHeader = h.getFirst(HttpHeaders.Names.COOKIE);
         if (cookieHeader == null || cookieHeader.isEmpty()) {
-            cookies = new Cookie[0];
+            cookies = EMPTY_COOKIES;
             return cookies;
         }
         Set<io.netty.handler.codec.http.cookie.Cookie> decoded = ServerCookieDecoder.STRICT.decode(cookieHeader);
@@ -609,7 +613,13 @@ public class PerfHttpServletRequest extends AbstractFastFailHttpServletRequest {
             requestedSessionIdFromCookie = false;
             // URL 重写回读（Servlet 规范 §7.1）：/path;jsessionid=ID。Cookie 优先于 URL 路径参数
             // （与 Tomcat 一致）。这是 URL 跟踪模式的读侧——只写不读会让跨请求会话静默丢失。
-            String fromUrl = parseSessionIdFromUri(request.getUriStr());
+            // 无分号时不可能存在 ;jsessionid=，直接跳过 getUriStr()，避免带 query 请求每请求 substring/byte[]
+            // 分配及整段 URI 扫描；raw URI 不可用（测试替身等）时保留原路径。
+            String fromUrl = null;
+            String rawUri = request.getUriStrWithQuery();
+            if (rawUri == null || rawUri.indexOf(';') >= 0) {
+                fromUrl = parseSessionIdFromUri(request.getUriStr());
+            }
             cachedClientSessionId = fromUrl;
             requestedSessionIdFromUrl = fromUrl != null;
             clientSessionIdParsed = true;
@@ -711,8 +721,7 @@ public class PerfHttpServletRequest extends AbstractFastFailHttpServletRequest {
         if (sessionId != null) {
             PerfHttpSession session = manager.getSession(sessionId);
             if (session != null && !session.isInvalid()) {
-                request.getRequestContext().setAttribute(PerfHttpSessionManager.SESSION_ATTR_KEY, session);
-                return session;
+                return bindSession(session);
             }
         }
 
@@ -722,9 +731,28 @@ public class PerfHttpServletRequest extends AbstractFastFailHttpServletRequest {
 
         // Create new session
         PerfHttpSession newSession = manager.createSession();
-        request.getRequestContext().setAttribute(PerfHttpSessionManager.SESSION_ATTR_KEY, newSession);
+        bindSession(newSession);
         setSessionCookie(newSession);
         return newSession;
+    }
+
+    /** 绑定 session 到请求，并在首次真正持有 session 时注册响应完成后的持久化监听器。 */
+    private PerfHttpSession bindSession(PerfHttpSession session) {
+        request.getRequestContext().setAttribute(PerfHttpSessionManager.SESSION_ATTR_KEY, session);
+        ensureSessionFlushListener();
+        return session;
+    }
+
+    private void ensureSessionFlushListener() {
+        if (sessionFlushListenerRegistered) {
+            return;
+        }
+        WebServerHttpResponse response = getDelegateResponse();
+        if (response == null) {
+            return;
+        }
+        response.addWriteRespEventListener(new PerfHttpSessionManager.SessionFlushListener(request));
+        sessionFlushListenerRegistered = true;
     }
 
     @Override
@@ -767,7 +795,7 @@ public class PerfHttpServletRequest extends AbstractFastFailHttpServletRequest {
         PerfHttpSession session = manager.getSession(sessionId);
         if (session != null && !session.isInvalid()) {
             // Cache found session for subsequent getSession() calls
-            request.getRequestContext().setAttribute(PerfHttpSessionManager.SESSION_ATTR_KEY, session);
+            bindSession(session);
             return true;
         }
         return false;
@@ -781,7 +809,7 @@ public class PerfHttpServletRequest extends AbstractFastFailHttpServletRequest {
         }
         PerfHttpSessionManager manager = getSessionManager();
         PerfHttpSession newSession = manager.changeSessionId(session);
-        request.getRequestContext().setAttribute(PerfHttpSessionManager.SESSION_ATTR_KEY, newSession);
+        bindSession(newSession);
         setSessionCookie(newSession);
         return newSession.getId();
     }
