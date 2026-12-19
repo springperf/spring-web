@@ -104,7 +104,9 @@ public abstract class BaseWebServerHttpRequest implements WebServerHttpRequest, 
         if (map == null) {
             synchronized (this) {
                 if (attributes == null) {
-                    attributes = new ConcurrentHashMap<>();
+                    // 常见过滤器链仅写入少量 String 属性（1~6 条）；默认构造的首次 table 为 Node[16]，每次首写固定 80B。
+                    // 初始容量 4 使首个 table 为 Node[8]（48B），1~6 条属性不扩容；超过后仍由 ConcurrentHashMap 正常扩容，语义不变。
+                    attributes = new ConcurrentHashMap<>(4);
                 }
                 map = attributes;
             }
@@ -260,7 +262,7 @@ public abstract class BaseWebServerHttpRequest implements WebServerHttpRequest, 
      */
     public List<Locale> getLocales() {
         if (locales == null) {
-            String header = getHeaders().getFirst("Accept-Language");
+            String header = WebRequestHeaders.getFirst(this, "Accept-Language");
             if (header == null || header.isEmpty()) {
                 locales = defaultLocaleList();
             } else {

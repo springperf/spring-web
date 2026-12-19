@@ -4,6 +4,7 @@ import io.netty.handler.codec.http.HttpHeaders;
 import io.netty.handler.codec.http.cookie.ServerCookieDecoder;
 import io.springperf.web.core.async.AsyncSupportUtils;
 import io.springperf.web.core.async.PerfAsyncWebRequest;
+import io.springperf.web.http.WebRequestHeaders;
 import io.springperf.web.http.WebServerHttpRequest;
 import io.springperf.web.http.WebServerHttpResponse;
 import io.springperf.web.http.support.HttpInputMessagePart;
@@ -175,19 +176,20 @@ public class PerfHttpServletRequest extends AbstractFastFailHttpServletRequest {
 
     @Override
     public String getHeader(String name) {
-        return request.getHeaders().getFirst(name);
+        return WebRequestHeaders.getFirst(request, name);
     }
 
     @Override
     public Enumeration<String> getHeaders(String name) {
         // MultiValueMap.get 声明为 @Nullable：Servlet 契约要求无该头时返回空枚举，而非 NPE
-        java.util.List<String> values = request.getHeaders().get(name);
+        java.util.List<String> values = WebRequestHeaders.getAll(request, name);
         return Collections.enumeration(values != null ? values : Collections.emptyList());
     }
 
     @Override
     public Enumeration<String> getHeaderNames() {
-        return Collections.enumeration(request.getHeaders().keySet());
+        java.util.Set<String> names = WebRequestHeaders.names(request);
+        return Collections.enumeration(names != null ? names : Collections.emptySet());
     }
 
     @Override
@@ -205,7 +207,7 @@ public class PerfHttpServletRequest extends AbstractFastFailHttpServletRequest {
 
     @Override
     public String getContentType() {
-        return request.getHeaders().getFirst(HttpHeaders.Names.CONTENT_TYPE);
+        return WebRequestHeaders.getFirst(request, HttpHeaders.Names.CONTENT_TYPE);
     }
 
     @Override
@@ -525,15 +527,8 @@ public class PerfHttpServletRequest extends AbstractFastFailHttpServletRequest {
         if (result != null) {
             return result;
         }
-        org.springframework.http.HttpHeaders h = request.getHeaders();
-        // 保留判空：本仓有意容忍协作者（含测试替身）返回 null。静态分析能证明真实实现恒非空，
-        // 但删掉会破坏该容错契约（同类容错在 JsrEndpointScanner 有专门测试），故按 RCN 的
-        // 已知误报处理，不删守卫。
-        if (h == null) {
-            cookies = EMPTY_COOKIES;
-            return cookies;
-        }
-        String cookieHeader = h.getFirst(HttpHeaders.Names.COOKIE);
+        // 保留 headers 判空容错：WebRequestHeaders 在测试替身/非 Netty 请求下返回 null，与旧行为一致。
+        String cookieHeader = WebRequestHeaders.getFirst(request, HttpHeaders.Names.COOKIE);
         if (cookieHeader == null || cookieHeader.isEmpty()) {
             cookies = EMPTY_COOKIES;
             return cookies;
@@ -639,11 +634,7 @@ public class PerfHttpServletRequest extends AbstractFastFailHttpServletRequest {
         if (cookieName == null || cookieName.isEmpty()) {
             return true;
         }
-        org.springframework.http.HttpHeaders headers = request.getHeaders();
-        if (headers == null) {
-            return true;
-        }
-        String cookieHeader = headers.getFirst(HttpHeaders.Names.COOKIE);
+        String cookieHeader = WebRequestHeaders.getFirst(request, HttpHeaders.Names.COOKIE);
         return cookieHeader == null || cookieHeader.indexOf(cookieName) >= 0;
     }
 
@@ -847,7 +838,7 @@ public class PerfHttpServletRequest extends AbstractFastFailHttpServletRequest {
             // 只有显式信任转发头时才看 X-Forwarded-Proto。默认策略是 NONE（不信任），
             // 此时必须忽略该头，否则任何客户端都能自行决定会话 Cookie 是否带 Secure
             // —— 那与 server.forward-headers-strategy 的默认语义（以及 Boot 在 NONE 下的行为）直接矛盾。
-            String forwardedProto = request.getHeaders().getFirst("X-Forwarded-Proto");
+            String forwardedProto = WebRequestHeaders.getFirst(request, "X-Forwarded-Proto");
             secure = "https".equalsIgnoreCase(forwardedProto);
         }
         sessionCookie.setSecure(secure);

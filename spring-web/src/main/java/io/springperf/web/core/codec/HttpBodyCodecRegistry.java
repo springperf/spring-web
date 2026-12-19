@@ -5,6 +5,7 @@ import io.springperf.web.context.WebContext;
 import io.springperf.web.core.codec.interceptor.HttpBodyCodecInterceptorRegistry;
 import io.springperf.web.core.mapping.MappingCacheKey;
 import io.springperf.web.core.mapping.PathMappingContext;
+import io.springperf.web.http.WebRequestHeaders;
 import io.springperf.web.http.WebServerHttpRequest;
 import io.springperf.web.http.WebServerHttpResponse;
 import io.springperf.web.http.support.BodyHttpInputMessage;
@@ -377,7 +378,8 @@ public class HttpBodyCodecRegistry extends WebComponentContainer {
     }
 
     protected List<MediaType> getAcceptableMediaTypes(WebServerHttpRequest request) {
-        return request.getHeaders().getAccept();
+        List<String> accepts = WebRequestHeaders.getAll(request, HttpHeaders.ACCEPT);
+        return MediaType.parseMediaTypes(accepts);
     }
 
     /**
@@ -388,7 +390,7 @@ public class HttpBodyCodecRegistry extends WebComponentContainer {
      * </p>
      */
     private static String normalizeAcceptKey(WebServerHttpRequest request) {
-        String accept = request.getHeaders().getFirst("Accept");
+        String accept = WebRequestHeaders.getFirst(request, "Accept");
         if (accept == null) {
             return "*/*";
         }

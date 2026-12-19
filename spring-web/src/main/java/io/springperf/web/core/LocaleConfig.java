@@ -4,10 +4,10 @@ import java.util.Locale;
 
 import org.springframework.context.i18n.LocaleContext;
 import org.springframework.context.i18n.SimpleLocaleContext;
-import org.springframework.http.HttpHeaders;
 
 import io.springperf.web.context.ApplicationProperties;
 import io.springperf.web.context.PropertiesConstant;
+import io.springperf.web.http.WebRequestHeaders;
 import io.springperf.web.http.WebServerHttpRequest;
 
 /**
@@ -119,8 +119,7 @@ public class LocaleConfig {
      * </p>
      */
     Locale resolveRequestLocale(WebServerHttpRequest request) {
-        HttpHeaders headers = request != null ? request.getHeaders() : null;
-        String acceptLanguage = headers != null ? headers.getFirst("Accept-Language") : null;
+        String acceptLanguage = request != null ? WebRequestHeaders.getFirst(request, "Accept-Language") : null;
         Locale requestLocale = acceptLanguage != null && !acceptLanguage.trim().isEmpty() ? request.getLocale() : null;
         return requestLocale != null ? requestLocale : (locale != null ? locale : Locale.getDefault());
     }
