@@ -4,10 +4,10 @@ import java.util.Locale;
 
 import org.springframework.context.i18n.LocaleContext;
 import org.springframework.context.i18n.SimpleLocaleContext;
-import org.springframework.http.HttpHeaders;
 
 import io.springperf.web.context.ApplicationProperties;
 import io.springperf.web.context.PropertiesConstant;
+import io.springperf.web.http.WebRequestHeaders;
 import io.springperf.web.http.WebServerHttpRequest;
 
 /**
@@ -118,10 +118,7 @@ public class LocaleConfig {
      * </p>
      */
     Locale resolveRequestLocale(WebServerHttpRequest request) {
-        // 必须自己判「是否真带 Accept-Language」：WebServerHttpRequest#getLocale 内部已做无头 → JVM 默认的回退，
-        // 无条件采信会让 spring.web.locale 的回退永不生效（CI 等默认语言 ≠ 部署语言的机器上解析出错误 Locale）。
-        HttpHeaders headers = request != null ? request.getHeaders() : null;
-        String acceptLanguage = headers != null ? headers.getFirst("Accept-Language") : null;
+        String acceptLanguage = request != null ? WebRequestHeaders.getFirst(request, "Accept-Language") : null;
         Locale requestLocale = acceptLanguage != null && !acceptLanguage.trim().isEmpty() ? request.getLocale() : null;
         return requestLocale != null ? requestLocale : (locale != null ? locale : Locale.getDefault());
     }

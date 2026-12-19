@@ -96,6 +96,32 @@ class NettyServerHttpRequestCoverageTest {
     }
 
     @Test
+    void webRequestHeaders_readsRawHeadersAndUnwrapsWrapper() {
+        FullHttpRequest nativeRequest = newRequest();
+        nativeRequest.headers().add("X-Test", "v1");
+        nativeRequest.headers().add("X-Test", "v2");
+        nativeRequest.headers().add("Cookie", "a=b");
+        NettyServerHttpRequest req = new NettyServerHttpRequest(webContext, ctx, nativeRequest, "/test");
+
+        assertEquals("v1", WebRequestHeaders.getFirst(req, "X-Test"));
+        assertEquals(java.util.Arrays.asList("v1", "v2"), WebRequestHeaders.getAll(req, "X-Test"));
+        org.junit.jupiter.api.Assertions.assertTrue(WebRequestHeaders.names(req).contains("Cookie"));
+
+        WebServerHttpRequest wrapped = new WebServerHttpRequestWrapper(req);
+        assertEquals("v1", WebRequestHeaders.getFirst(wrapped, "X-Test"));
+        assertEquals(java.util.Arrays.asList("v1", "v2"), WebRequestHeaders.getAll(wrapped, "X-Test"));
+
+        WebServerHttpRequest mockReq = mock(WebServerHttpRequest.class);
+        org.springframework.http.HttpHeaders mockHeaders = new org.springframework.http.HttpHeaders();
+        mockHeaders.add("Accept", "application/json");
+        when(mockReq.getHeaders()).thenReturn(mockHeaders);
+        assertEquals("application/json", WebRequestHeaders.getFirst(mockReq, "Accept"));
+        assertEquals(java.util.Arrays.asList("application/json"), WebRequestHeaders.getAll(mockReq, "Accept"));
+
+        nativeRequest.release();
+    }
+
+    @Test
     void getMethod_andGetMethodValue_reflectNativeRequest() {
         FullHttpRequest nativeRequest = newRequest();
         NettyServerHttpRequest req = new NettyServerHttpRequest(webContext, ctx, nativeRequest, "/test");
