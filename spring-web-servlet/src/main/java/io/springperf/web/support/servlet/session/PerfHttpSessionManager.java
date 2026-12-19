@@ -4,6 +4,8 @@ import io.springperf.web.context.BaseWebComponent;
 import io.springperf.web.context.PropertiesConstant;
 import io.springperf.web.context.WebContext;
 import io.springperf.web.http.RequestAttribute;
+import io.springperf.web.http.WebServerHttpRequest;
+import io.springperf.web.http.WriteRespEventListener;
 import io.springperf.web.support.servlet.Authenticator;
 import io.springperf.web.support.servlet.context.PerfServletContext;
 import lombok.extern.slf4j.Slf4j;
@@ -425,5 +427,41 @@ public class PerfHttpSessionManager extends BaseWebComponent {
             }
         }
         return newSession;
+    }
+
+    /**
+     * 在响应写入完成/失败时持久化 session；仅在请求真正绑定 session 后注册，避免无会话请求每响应分配监听器。
+     */
+    public static final class SessionFlushListener implements WriteRespEventListener {
+
+        private final WebServerHttpRequest request;
+
+        public SessionFlushListener(WebServerHttpRequest request) {
+            this.request = request;
+        }
+
+        @Override
+        public void completeSuccessCallback() {
+            flushSession();
+        }
+
+        @Override
+        public void completeErrorCallback(Throwable throwable) {
+            // 响应写入失败，仍更新 lastAccessedTime 防止 session 过早过期
+            flushSession();
+        }
+
+        private void flushSession() {
+            PerfHttpSession session = request.getRequestContext().getAttribute(PerfHttpSessionManager.SESSION_ATTR_KEY);
+            if (session == null || session.isInvalid()) {
+                return;
+            }
+            PerfHttpSessionManager manager = request.getWebContext().getWebComponent(PerfHttpSessionManager.class);
+            if (manager != null) {
+                // 本方法运行在 Netty 写完成回调（EventLoop 线程）：阻塞型存储由 manager 转到后台线程，
+                // 否则一次会话序列化 + 落盘会卡住该 EventLoop 上的所有连接。
+                manager.saveSessionAfterResponse(session);
+            }
+        }
     }
 }
