@@ -526,6 +526,17 @@
                                      server.http.stream-max-queued-events（默认 4096）取代，故该 protected 常量移除；
                                      两个子类的 FIELD_REMOVED_IN_SUPERCLASS 是同一改动的连带报告。 -->
                                 <exclude>io.springperf.web.core.async.stream.AbstractNettyStreamSender#MAX_QUEUED_EVENTS</exclude>
+                                <!-- 3.5.9 登记（2026-12-24）：以下三条均已写入 docs/breaking-changes.md 3.5.9 节对应条目：
+                                     Async 属性私有化、异步派发公开签名收敛、响应基类受保护状态字段类型调整。 -->
+                                <exclude>io.springperf.web.core.async.AsyncSupportUtils#WEB_ASYNC_REQUEST_ATTRIBUTE</exclude>
+                                <exclude>io.springperf.web.core.DispatcherHandler#asyncDispatch(io.springperf.web.http.WebServerHttpRequest, io.springperf.web.http.WebServerHttpResponse, java.lang.Object)</exclude>
+                                <exclude>io.springperf.web.http.BaseWebServerHttpResponse#handled</exclude>
+                                <exclude>io.springperf.web.http.BaseWebServerHttpResponse#committed</exclude>
+                                <exclude>io.springperf.web.http.BaseWebServerHttpResponse#streaming</exclude>
+                                <exclude>io.springperf.web.http.BaseWebServerHttpResponse#streamCompleted</exclude>
+                                <exclude>io.springperf.web.view.ViewProperties#withoutSuffix(java.lang.String, java.lang.String)</exclude>
+                                <!-- E2E 测试支撑控制器随动态注册重构调整测试端点，非生产 API。 -->
+                                <exclude>io.springperf.webtest.bridge.ServletBridgeTestController#includeTarget()</exclude>
                             </excludes>
                         </parameter>
                     </configuration>
