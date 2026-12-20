@@ -42,24 +42,25 @@ final class MapTemplateHashModel implements TemplateHashModelEx2, AdapterTemplat
 
     @Override
     public TemplateModel get(String key) throws TemplateModelException {
+        Map<?, ?> anyKeyModel = model;
         Object value;
         try {
-            value = model.get(key);
+            value = anyKeyModel.get(key);
         } catch (ClassCastException | NullPointerException ex) {
             throw new TemplateModelException("Failed to get Map entry with String key '" + key + "'", ex);
         }
         if (value != null) {
             return objectWrapper.wrap(value);
         }
-        boolean containsKey = model.containsKey(key);
+        boolean containsKey = anyKeyModel.containsKey(key);
         if (key != null && key.length() == 1 && !(model instanceof SortedMap)) {
             Character charKey = Character.valueOf(key.charAt(0));
             try {
-                Object charValue = model.get(charKey);
+                Object charValue = anyKeyModel.get(charKey);
                 if (charValue != null) {
                     return objectWrapper.wrap(charValue);
                 }
-                containsKey = containsKey || model.containsKey(charKey);
+                containsKey = containsKey || anyKeyModel.containsKey(charKey);
             } catch (ClassCastException | NullPointerException ex) {
                 throw new TemplateModelException("Failed to get Map entry with Character key '" + charKey + "'", ex);
             }

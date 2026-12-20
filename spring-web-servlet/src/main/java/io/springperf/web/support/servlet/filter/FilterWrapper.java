@@ -45,10 +45,10 @@ public class FilterWrapper implements WebFilter, LifecycleWebComponent {
      * 是否参与框架异步结果链（Callable / DeferredResult 完成后写回结果）。Servlet Filter 适配默认 true；动态注册的同一底层 Filter 会由适配层生成专用异步视图，
      * 其他视图关闭此开关，避免同一实例重复执行。
      */
-    private boolean asyncResultDispatchEnabled = true;
+    private volatile boolean asyncResultDispatchEnabled = true;
 
     /** 是否参与 Servlet {@code AsyncContext.dispatch(path)} 派发；由声明的 dispatcherTypes 决定，默认只声明 REQUEST。 */
-    private boolean servletAsyncDispatchEnabled = true;
+    private volatile boolean servletAsyncDispatchEnabled = true;
 
     public FilterWrapper(javax.servlet.Filter filter) {
         this(filter, WebFilter.defaultOrder, null, null);

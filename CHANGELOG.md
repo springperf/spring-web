@@ -26,6 +26,7 @@
 - **动态 Filter 与 `@WebFilter` 派发语义**：非 REQUEST 派发不再一律不支持；`isMatchAfter=false` 按规范前置、`true` 追加链尾；同一 filter 在同派发类型下混用两种位置时合并为链首位置并告警；Servlet Filter 适配器在框架异步结果链默认参与，原生 `WebFilter` 默认不参与
 - **URL 拆分统一**：新增 `WebUtils` path/query/fragment 拆分；`Location: /target#sec?x=1` 的 fragment 不参与 flash 匹配与重定向参数，`RedirectView`、`FlashMapSupport`、`jsessionid` 重写共用该工具
 - **性能：无会话 Cookie 时跳过高成本 Cookie 解析**：`PerfHttpServletRequest#getRequestedSessionId()` 先以零分配方式探测原始 Cookie 中是否含会话 Cookie 名，仅在可能命中时回退完整 HTTP Cookie 解码，同时保留 `;jsessionid` URL 重写回退
+- **响应输出流轻量化**：`WebServerHttpResponse#getBody()` 改返回通用 `LightweightByteBufOutputStream`，仅保证 `OutputStream` 契约（`close()` 不释放 buffer、`flush()` 无操作），避免每响应分配字段更多的 Netty `ByteBufOutputStream`；运行期不再保证可强转为 `ByteBufOutputStream`，详见[破坏性变更说明](docs/breaking-changes.md)的 3.5.9 节
 
 ### 修复
 
@@ -33,6 +34,7 @@
 - **Multipart 拒绝路径双重释放**：`MessageToMessageDecoder` 已负责释放解码后的 `HttpContent`，移除 400 与超限拒绝分支的手动 release，避免 `IllegalReferenceCountException` 掩盖原始 400；畸形请求 `offer()` 失败只记录首个失败（不带堆栈），`start()` 重置去重标记以支持连接复用
 - **`StreamEmitter.send()` 与 `complete()` 竞态**：完成标志早读后进入锁的窗口内若另一线程完成流，payload 不再进入 `earlySendDataList` 在终止块后写出；补充锁存交错单测与无 flush 异步 `complete()` E2E
 - **Flash 与重定向 fragment/query 处理**：修复 `/target#sec?x=1` 的 fragment 被当成目标参数导致 flash 无法消费而悬留；`jsessionid` 重写与 redirect URI 模板变量名解析同步修正
+- **Multipart 超限拒绝后的连接复用挂起**：413 响应此前未声明关闭连接，而聚合器已进入丢弃态，keep-alive 连接被客户端复用发送的下一个请求会被静默丢弃直至超时；现在 413 显式带 `Connection: close` 并在写完后关闭连接，避免连接池复用挂起
 
 ## [4.1.8] - 20261127
 > **关于本版本**：将 master 3.5.8 的变更同步到 Spring Boot 4.1 / Spring Framework 7 / Jackson 3 基线；除版本基线与本分支新增的 4.2 兼容外，条目与 master 的 3.5.8 一致。

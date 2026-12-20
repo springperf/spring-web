@@ -157,11 +157,29 @@ public class SupportMultipartAggregator extends PerfHttpObjectAggregator {
     private void rejectAndDiscard(ChannelHandlerContext ctx, HttpRequest req, boolean oversized) throws Exception {
         discarding = true;
         if (oversized) {
-            handleOversizedMessage(ctx, req);
+            multipart.abort();
+            handleTooLarge(ctx, req);
         } else {
             multipart.abort();
             handleBadRequest(ctx, req);
         }
+    }
+
+    /**
+     * 超限回写 413 并关闭连接。
+     * <p>
+     * 不能直接复用父类 {@link io.netty.handler.codec.http.HttpObjectAggregator#handleOversizedMessage}：
+     * 对带 keep-alive 的 HttpRequest 父类只写 413 不关闭连接（它自己仍会丢弃后续 content 后继续服务），
+     * 而本类在拒绝后进入 {@code discarding} 丢弃态直到连接关闭；若继续复用同一连接，客户端下一个请求会被
+     * 静默丢弃而挂到超时。这里显式声明 {@code Connection: close} 并在响应写完时关闭，语义明确。
+     * </p>
+     */
+    private void handleTooLarge(ChannelHandlerContext ctx, HttpRequest req) {
+        FullHttpResponse response = new DefaultFullHttpResponse(req.protocolVersion(),
+                HttpResponseStatus.REQUEST_ENTITY_TOO_LARGE, Unpooled.EMPTY_BUFFER);
+        response.headers().set(HttpHeaderNames.CONTENT_LENGTH, 0);
+        response.headers().set(HttpHeaderNames.CONNECTION, HttpHeaderValues.CLOSE);
+        ctx.writeAndFlush(response).addListener(ChannelFutureListener.CLOSE);
     }
 
     protected void releaseMultipart() {

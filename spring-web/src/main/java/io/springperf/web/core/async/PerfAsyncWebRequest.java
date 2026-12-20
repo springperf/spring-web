@@ -1,5 +1,7 @@
 package io.springperf.web.core.async;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import io.springperf.web.context.WebContext;
 import io.springperf.web.core.DispatcherHandler;
@@ -95,7 +97,7 @@ public class PerfAsyncWebRequest extends PerfNativeWebRequest implements AsyncWe
      * {@code Long}：避免每次异步记录多一次装箱，且「未记录」有明确布尔语义。
      */
     private long metricsStartNanos;
-    private boolean metricsStartRecorded;
+    private volatile boolean metricsStartRecorded;
 
     /**
      * 交棒给异步的那次派发所使用的 mapping 与拦截器列表（见 {@link #captureDispatchState(MappingResult, List)}）。
@@ -296,7 +298,9 @@ public class PerfAsyncWebRequest extends PerfNativeWebRequest implements AsyncWe
      */
     public void captureDispatchState(MappingResult mapping, List<HandlerInterceptor> interceptors) {
         this.dispatchMapping = mapping;
-        this.dispatchInterceptors = interceptors;
+        // 交棒快照必须独立于请求级可变拦截器列表；异步阶段只读共享这份不可变副本。
+        this.dispatchInterceptors = interceptors == null ? null
+                : Collections.unmodifiableList(new ArrayList<>(interceptors));
         this.dispatchStateCaptured = true;
     }
 
@@ -312,7 +316,8 @@ public class PerfAsyncWebRequest extends PerfNativeWebRequest implements AsyncWe
 
     /** 快照的拦截器列表；{@code null} 表示异步重放按当前映射重新解析。 */
     public List<HandlerInterceptor> getDispatchInterceptors() {
-        return this.dispatchInterceptors;
+        List<HandlerInterceptor> interceptors = this.dispatchInterceptors;
+        return interceptors == null ? null : Collections.unmodifiableList(new ArrayList<>(interceptors));
     }
 
     @Override

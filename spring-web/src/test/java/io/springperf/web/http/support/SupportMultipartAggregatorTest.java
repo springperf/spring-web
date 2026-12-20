@@ -8,6 +8,9 @@ import org.junit.jupiter.api.Test;
 
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
+import io.netty.channel.ChannelHandlerContext;
+import io.netty.channel.ChannelOutboundHandlerAdapter;
+import io.netty.channel.ChannelPromise;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.handler.codec.DecoderException;
 import io.netty.handler.codec.http.*;
@@ -162,7 +165,9 @@ class SupportMultipartAggregatorTest {
         assertTrue(out instanceof FullHttpResponse, "超限请求应返回 413，实际: "
                 + (out == null ? "null" : out.getClass().getName()));
         assertEquals(HttpResponseStatus.REQUEST_ENTITY_TOO_LARGE, ((FullHttpResponse) out).status());
-        ((FullHttpResponse) out).release();
+        FullHttpResponse rejected = (FullHttpResponse) out;
+        assertEquals("close", rejected.headers().get(HttpHeaderNames.CONNECTION), "413 必须声明关闭连接");
+        rejected.release();
         channel.finishAndReleaseAll();
     }
 
@@ -304,8 +309,10 @@ class SupportMultipartAggregatorTest {
 
         Object out = channel.readOutbound();
         assertTrue(out instanceof FullHttpResponse, "finish 阶段文件超限应回 413");
-        assertEquals(HttpResponseStatus.REQUEST_ENTITY_TOO_LARGE, ((FullHttpResponse) out).status());
-        ((FullHttpResponse) out).release();
+        FullHttpResponse resp = (FullHttpResponse) out;
+        assertEquals(HttpResponseStatus.REQUEST_ENTITY_TOO_LARGE, resp.status());
+        assertEquals("close", resp.headers().get(HttpHeaderNames.CONNECTION), "413 必须声明关闭连接");
+        resp.release();
         channel.finishAndReleaseAll();
     }
 
@@ -347,8 +354,10 @@ class SupportMultipartAggregatorTest {
     void oversizedThenInFlightContent_allBuffersReleased() {
         // 回归：超限回 413 后，客户端在途的 HttpContent 若被父类 fire 到下游无人消费，
         // 池化 direct buffer 会泄漏（CI paranoid 报 20 处）。丢弃态必须让每个在途 content 归零。
+        // 暂存出站 413 不完成 promise，以模拟真实 epoll 中响应写出与关闭前的在途消息窗口。
         int limit = 64;
-        EmbeddedChannel channel = new EmbeddedChannel(new SupportMultipartAggregator(limit));
+        HoldWriteHandler hold = new HoldWriteHandler();
+        EmbeddedChannel channel = new EmbeddedChannel(hold, new SupportMultipartAggregator(limit));
         channel.writeInbound(multipartHead());
 
         ByteBuf oversized = io.netty.buffer.PooledByteBufAllocator.DEFAULT.buffer(128);
@@ -360,10 +369,10 @@ class SupportMultipartAggregatorTest {
         channel.writeInbound(new DefaultHttpContent(oversized));
         assertEquals(0, oversized.refCnt(), "超限 content 应被释放");
 
-        Object rejected = channel.readOutbound();
-        assertTrue(rejected instanceof FullHttpResponse, "超限应回 413");
-        assertEquals(HttpResponseStatus.REQUEST_ENTITY_TOO_LARGE, ((FullHttpResponse) rejected).status());
-        ((FullHttpResponse) rejected).release();
+        assertTrue(hold.held instanceof FullHttpResponse, "超限应回 413");
+        FullHttpResponse rejected = (FullHttpResponse) hold.held;
+        assertEquals(HttpResponseStatus.REQUEST_ENTITY_TOO_LARGE, rejected.status());
+        assertEquals("close", rejected.headers().get(HttpHeaderNames.CONNECTION));
 
         for (int i = 0; i < 5; i++) {
             ByteBuf inFlight = io.netty.buffer.PooledByteBufAllocator.DEFAULT.buffer(32);
@@ -371,6 +380,7 @@ class SupportMultipartAggregatorTest {
             channel.writeInbound(new DefaultHttpContent(inFlight));
             assertEquals(0, inFlight.refCnt(), "丢弃态下第 " + i + " 个在途 content 必须释放");
         }
+        hold.releaseAndComplete();
         channel.finishAndReleaseAll();
     }
 
@@ -379,7 +389,8 @@ class SupportMultipartAggregatorTest {
         // 回归 CI/Linux(epoll) 的 20 处泄漏：413 写出即 CLOSE，channelInactive 先于在途 content 到达。
         // releaseMultipart() 若在 inactive 时复位 discarding，这些 content 会被父类原样转发而泄漏。
         int limit = 64;
-        EmbeddedChannel channel = new EmbeddedChannel(new SupportMultipartAggregator(limit));
+        HoldWriteHandler hold = new HoldWriteHandler();
+        EmbeddedChannel channel = new EmbeddedChannel(hold, new SupportMultipartAggregator(limit));
         channel.writeInbound(multipartHead());
 
         ByteBuf oversized = io.netty.buffer.PooledByteBufAllocator.DEFAULT.buffer(128);
@@ -390,10 +401,6 @@ class SupportMultipartAggregatorTest {
         }
         channel.writeInbound(new DefaultHttpContent(oversized));
         assertEquals(0, oversized.refCnt());
-        Object rejected = channel.readOutbound();
-        if (rejected != null) {
-            ((FullHttpResponse) rejected).release();
-        }
 
         // 关键差异：在途 content 之前先触发 inactive（Linux 上的真实顺序）
         channel.pipeline().fireChannelInactive();
@@ -401,9 +408,10 @@ class SupportMultipartAggregatorTest {
         for (int i = 0; i < 5; i++) {
             ByteBuf inFlight = io.netty.buffer.PooledByteBufAllocator.DEFAULT.buffer(32);
             inFlight.writeBytes(("chunk" + i).getBytes(StandardCharsets.UTF_8));
-            channel.writeInbound(new DefaultHttpContent(inFlight));
+            channel.pipeline().fireChannelRead(new DefaultHttpContent(inFlight));
             assertEquals(0, inFlight.refCnt(), "inactive 之后到达的在途 content 仍必须释放");
         }
+        hold.releaseAndComplete();
         channel.finishAndReleaseAll();
     }
 
@@ -427,7 +435,35 @@ class SupportMultipartAggregatorTest {
         assertEquals(HttpResponseStatus.REQUEST_ENTITY_TOO_LARGE, ((FullHttpResponse) rejected).status());
         ((FullHttpResponse) rejected).release();
 
-        assertDoesNotThrow(() -> channel.writeInbound("not-an-http-object"), "非 HttpObject 消息不应被强转而抛异常");
+        assertDoesNotThrow(() -> channel.pipeline().fireChannelRead("not-an-http-object"), "非 HttpObject 消息不应被强转而抛异常");
         channel.finishAndReleaseAll();
+    }
+
+    /** 暂存出站响应与 promise，模拟响应写出尚未触发 CLOSE 的在途窗口。 */
+    private static final class HoldWriteHandler extends ChannelOutboundHandlerAdapter {
+        private Object held;
+        private ChannelPromise heldPromise;
+
+        @Override
+        public void write(ChannelHandlerContext ctx, Object msg, ChannelPromise promise) {
+            held = msg;
+            heldPromise = promise;
+        }
+
+        @Override
+        public void flush(ChannelHandlerContext ctx) {
+            // 暂存响应，等待测试触发释放
+        }
+
+        void releaseAndComplete() {
+            if (held instanceof FullHttpResponse) {
+                ((FullHttpResponse) held).release();
+            }
+            held = null;
+            if (heldPromise != null) {
+                heldPromise.trySuccess();
+                heldPromise = null;
+            }
+        }
     }
 }
