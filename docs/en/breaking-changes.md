@@ -20,7 +20,7 @@
 
 | Version | Date | Subject |
 |---------|------|---------|
-| **3.5.9** | unreleased | Dispatch-type-aware filter chains and declared dynamic-filter dispatch types, `forward:` views and Flash/RedirectAttributes, Spring MVC view/content-negotiation bridges; view suffix and negotiated template naming aligned with Spring MVC, async and filter public signatures adjusted; response base protected state fields and request/exchange attribute read-only/lazy contracts adjusted |
+| **3.5.9** | 2026-12-24 | Dispatch-type-aware filter chains and declared dynamic-filter dispatch types, `forward:` views and Flash/RedirectAttributes, Spring MVC view/content-negotiation bridges; view suffix and negotiated template naming aligned with Spring MVC, async and filter public signatures adjusted; response base protected state fields and request/exchange attribute read-only/lazy contracts adjusted |
 | **4.1.8** | 2026-11-27 | 3.5.8 changes synchronised onto the Boot 4.1 baseline (with optional Boot 4.2 compatibility added): Servlet specification semantics tightened, dynamic registration implemented, 2ms batching window on by default, repeated `startAsync` and unparseable date headers throw |
 | **2.7.8** | 2026-11-26 | Supported Spring Boot narrowed to 2.7.x; a preset `Content-Type` that does not match the return type now fails explicitly |
 | **3.5.8** | 2026-11-25 | Servlet specification semantics tightened and dynamic registration actually implemented; batching window on by default (2ms); repeated `startAsync` and unparseable date headers throw |
@@ -30,7 +30,7 @@
 | **2.7.4** | 2026-08-06 | `JsonConverter` gained the abstract method `toJsonBytes(Object)` |
 
 ---
-## [3.5.9] - unreleased
+## [3.5.9] - 2026-12-24
 | Item | Old behavior | New behavior |
 |---|---|---|
 | `AsyncSupportUtils.WEB_ASYNC_REQUEST_ATTRIBUTE` | `public static final RequestAttribute<PerfAsyncWebRequest>`, externally readable/writable | Made private and no longer exposed; `getAsyncWebRequestOrNull(WebServerHttpRequest)` is the read-only query (returns `null` outside async). **Migration**: use `getAsyncWebRequestOrNull` / `isAsyncRequest` instead of the internal attribute constant |

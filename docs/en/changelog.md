@@ -6,7 +6,7 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 > This changelog is maintained in sync across `2.7.x`, `master` and `4.1.x`: every branch keeps the full history of released versions for cross-branch reference, while each section retains the context of its own branch.
 
-## [3.5.9] - unreleased
+## [3.5.9] - 2026-12-24
 > ⚠️ **This release contains breaking changes**: some public extension points for async dispatch and dynamic filters change signature/semantics, and view resolution and content negotiation align with Spring MVC. **Read the 3.5.9 section of the [breaking changes guide](breaking-changes.md) before upgrading.**
 
 ### Added
