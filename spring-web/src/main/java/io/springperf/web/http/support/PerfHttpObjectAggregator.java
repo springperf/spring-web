@@ -15,11 +15,11 @@ import io.netty.handler.codec.http.HttpRequest;
 import io.netty.handler.codec.http.LastHttpContent;
 
 /**
- * 针对“无请求体”请求的轻量 {@link HttpObjectAggregator}：跳过 {@code CompositeByteBuf}、{@code AggregatedFullHttpRequest}
- * 与 header 遍历，直接返回轻量 {@link FullHttpRequest} 视图（原 headers + 共享不可变空内容 + 独立引用计数）。
+ * 针对“无请求体”请求的轻量 {@link HttpObjectAggregator}：跳过 {@code CompositeByteBuf}、{@code AggregatedFullHttpRequest} 与 header
+ * 遍历，直接返回轻量 {@link FullHttpRequest} 视图（原 headers + 共享不可变空内容 + 独立引用计数）。
  * <p>
- * 仅在请求头确定没有 body（无 {@code Content-Length}/{@code Transfer-Encoding}/{@code Expect}、解码成功）时进入待定态，等待随后的
- * 空 {@code LastHttpContent} 完成；若真实收到 body（如 HTTP/2 DATA 帧或非空 Last），立即回退到父类标准聚合，保持原有语义。
+ * 仅在请求头确定没有 body（无 {@code Content-Length}/{@code Transfer-Encoding}/{@code Expect}、解码成功）时进入待定态，等待随后的 空
+ * {@code LastHttpContent} 完成；若真实收到 body（如 HTTP/2 DATA 帧或非空 Last），立即回退到父类标准聚合，保持原有语义。
  * </p>
  */
 public class PerfHttpObjectAggregator extends HttpObjectAggregator {
@@ -76,8 +76,7 @@ public class PerfHttpObjectAggregator extends HttpObjectAggregator {
             return false;
         }
         HttpHeaders headers = req.headers();
-        return !headers.contains(HttpHeaderNames.CONTENT_LENGTH)
-                && !headers.contains(HttpHeaderNames.TRANSFER_ENCODING)
+        return !headers.contains(HttpHeaderNames.CONTENT_LENGTH) && !headers.contains(HttpHeaderNames.TRANSFER_ENCODING)
                 && !headers.contains(HttpHeaderNames.EXPECT);
     }
 
@@ -91,8 +90,7 @@ public class PerfHttpObjectAggregator extends HttpObjectAggregator {
 
     private static boolean isEmptyNonLastContent(HttpObject msg) {
         return msg instanceof HttpContent && !(msg instanceof LastHttpContent)
-                && ((HttpContent) msg).decoderResult().isSuccess()
-                && !((HttpContent) msg).content().isReadable();
+                && ((HttpContent) msg).decoderResult().isSuccess() && !((HttpContent) msg).content().isReadable();
     }
 
     private static FullHttpRequest buildBodylessFullRequest(HttpRequest req, HttpHeaders trailingHeaders) {

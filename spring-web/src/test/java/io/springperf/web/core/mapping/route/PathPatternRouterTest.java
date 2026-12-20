@@ -186,8 +186,7 @@ class PathPatternRouterTest {
 
         assertEquals("123", map1.get("id"));
         assertSame(map1, map2, "重复 path 应复用只读 uriVariables Map");
-        assertThrows(UnsupportedOperationException.class, () -> map1.put("x", "y"),
-                "缓存 Map 必须保持只读语义");
+        assertThrows(UnsupportedOperationException.class, () -> map1.put("x", "y"), "缓存 Map 必须保持只读语义");
     }
 
     @Test

@@ -18,8 +18,8 @@ import java.util.Objects;
  * {@code new OutputStreamWriter(resp.getBody(), charset)} 约分配 8.6~15 KB，是整条视图链路里最大的一笔分配（远大于适配器、model 合并等合计开销）。
  * </p>
  * <p>
- * 本实现用 {@value #CHAR_BUFFER_SIZE} 字符的暂存块分块编码，编码结果直接写入响应体，省掉 {@code StreamEncoder} 的整页中转；
- * 编码器与缓冲区由线程本地暂存区复用，每请求只创建轻量 Writer 对象；同线程嵌套渲染时回退到独立暂存区避免互相覆盖。
+ * 本实现用 {@value #CHAR_BUFFER_SIZE} 字符的暂存块分块编码，编码结果直接写入响应体，省掉 {@code StreamEncoder} 的整页中转； 编码器与缓冲区由线程本地暂存区复用，每请求只创建轻量
+ * Writer 对象；同线程嵌套渲染时回退到独立暂存区避免互相覆盖。
  * </p>
  * <p>
  * 语义与 {@code OutputStreamWriter} 对齐：编码错误按 {@link CodingErrorAction#REPLACE} 处理（与 {@code String#getBytes(Charset)}
@@ -117,8 +117,8 @@ public final class ViewBodyWriter extends Writer {
     }
 
     /**
-     * 每线程复用的编码器与缓冲区。{@link CharsetEncoder} 有状态且非线程安全，只在同一线程内串行复用，
-     * 每次获取时 {@code reset()} 并清空缓冲区；切换字符集时重建 encoder，字节缓冲区按需增长。
+     * 每线程复用的编码器与缓冲区。{@link CharsetEncoder} 有状态且非线程安全，只在同一线程内串行复用， 每次获取时 {@code reset()} 并清空缓冲区；切换字符集时重建
+     * encoder，字节缓冲区按需增长。
      */
     private static final class Scratch {
         private boolean inUse;

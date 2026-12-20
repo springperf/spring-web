@@ -285,8 +285,8 @@ class PathPatternUtilsTest {
 
         assertSame(first, second, "同 path 应跨请求复用同一个不可变 route");
         assertEquals(path, first.value());
-        Map<String, String> vars = PathPatternUtils.getFastPatternRouteMatcher()
-                .matchAndExtract("/api/users/{id}", first);
+        Map<String, String> vars = PathPatternUtils.getFastPatternRouteMatcher().matchAndExtract("/api/users/{id}",
+                first);
         assertEquals("42", vars.get("id"), "矩阵参数与路径变量语义应保持不变");
     }
 
@@ -352,7 +352,6 @@ class PathPatternUtilsTest {
         assertFalse(matcher.isPattern("/api/users"));
         assertEquals("/api/users/{id}", matcher.combine("/api", "/users/{id}"));
         RouteMatcher.Route stockRoute = matcher.parseRoute("/api/users");
-        assertTrue(matcher.getPatternComparator(stockRoute).compare(
-                "/api/users/{id}", "/api/users/*") < 0);
+        assertTrue(matcher.getPatternComparator(stockRoute).compare("/api/users/{id}", "/api/users/*") < 0);
     }
 }

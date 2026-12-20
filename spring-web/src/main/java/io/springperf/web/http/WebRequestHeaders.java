@@ -6,12 +6,10 @@ import java.util.Set;
 import org.springframework.http.HttpHeaders;
 
 /**
- * 请求头读取工具：对标准 {@link NettyServerHttpRequest} 直接读取 Netty 原始 headers，
- * 避免仅为了取 Cookie/Accept/Accept-Language 等少量头而物化 Spring {@link HttpHeaders} +
- * {@link NettyHttpHeadersAdapter} 两层包装。
+ * 请求头读取工具：对标准 {@link NettyServerHttpRequest} 直接读取 Netty 原始 headers， 避免仅为了取 Cookie/Accept/Accept-Language 等少量头而物化 Spring
+ * {@link HttpHeaders} + {@link NettyHttpHeadersAdapter} 两层包装。
  * <p>
- * 其余请求实现（转发包装、测试替身、自定义 WebServerHttpRequest）仍走原 {@link WebServerHttpRequest#getHeaders()}，
- * 保持既有容错与可写视图语义。
+ * 其余请求实现（转发包装、测试替身、自定义 WebServerHttpRequest）仍走原 {@link WebServerHttpRequest#getHeaders()}， 保持既有容错与可写视图语义。
  * </p>
  */
 public final class WebRequestHeaders {

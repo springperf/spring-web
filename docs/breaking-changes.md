@@ -13,7 +13,7 @@
 
 | 版本 | 日期 | 主题 |
 |------|------|------|
-| **3.5.9** | 未发布 | 派发类型感知的 Filter 链与动态 Filter 派发声明、`forward:` 视图与 Flash/RedirectAttributes、Spring MVC 视图/内容协商桥接；视图后缀与协商模板命名对齐 Spring MVC，异步与 Filter 部分公开签名调整；响应基类受保护状态字段、请求/交换属性只读与懒创建契约调整 |
+| **3.5.9** | 2026-12-24 | 派发类型感知的 Filter 链与动态 Filter 派发声明、`forward:` 视图与 Flash/RedirectAttributes、Spring MVC 视图/内容协商桥接；视图后缀与协商模板命名对齐 Spring MVC，异步与 Filter 部分公开签名调整；响应基类受保护状态字段、请求/交换属性只读与懒创建契约调整 |
 | **4.1.8** | 2026-11-27 | 同步 3.5.8 变更到 Boot 4.1 基线（并新增 Boot 4.2 可选兼容）；Servlet 规范语义收紧、动态注册生效、批处理默认 2ms 攒批窗口、重复 `startAsync` 与日期头解析抛异常 |
 | **2.7.8** | 2026-11-26 | 支持的 Spring Boot 收敛为 2.7.x；预设 `Content-Type` 与返回值类型不匹配时改为显式失败 |
 | **3.5.8** | 2026-11-25 | Servlet 规范语义收紧并真正实现动态注册；批处理默认启用 2ms 攒批窗口；重复 `startAsync` 与日期头解析改为抛异常 |
@@ -23,7 +23,7 @@
 | **2.7.4** | 2026-08-06 | `JsonConverter` 接口新增抽象方法 `toJsonBytes(Object)` |
 
 ---
-## [3.5.9] - 未发布
+## [3.5.9] - 2026-12-24
 | 项 | 旧行为 | 新行为 |
 |---|---|---|
 | `AsyncSupportUtils.WEB_ASYNC_REQUEST_ATTRIBUTE` | `public static final RequestAttribute<PerfAsyncWebRequest>`，外部可直接读写异步持有者 | 改为私有，不再对外暴露；新增 `getAsyncWebRequestOrNull(WebServerHttpRequest)` 只读查询（未进入异步返回 `null`）。**迁移**：改用 `getAsyncWebRequestOrNull` / `isAsyncRequest`；不要依赖内部属性常量 |

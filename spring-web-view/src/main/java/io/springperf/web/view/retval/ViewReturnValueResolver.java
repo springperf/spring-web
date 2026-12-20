@@ -176,8 +176,8 @@ public class ViewReturnValueResolver extends BaseWebComponent implements ReturnV
     }
 
     /**
-     * 默认 text/html Content-Type：按 Charset 缓存，避免 Thymeleaf/Beetl（未配置 Content-Type）每渲染
-     * 拼接 {@code "text/html;charset=" + charset.name()} 的 String/byte[] 分配。缓存设小上限防任意 Charset 膨胀。
+     * 默认 text/html Content-Type：按 Charset 缓存，避免 Thymeleaf/Beetl（未配置 Content-Type）每渲染 拼接
+     * {@code "text/html;charset=" + charset.name()} 的 String/byte[] 分配。缓存设小上限防任意 Charset 膨胀。
      */
     private static String defaultHtmlContentType(Charset charset) {
         String cached = DEFAULT_HTML_CONTENT_TYPE_CACHE.get(charset);

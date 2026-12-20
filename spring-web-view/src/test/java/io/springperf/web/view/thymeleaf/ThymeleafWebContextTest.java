@@ -246,10 +246,8 @@ class ThymeleafWebContextTest {
         model.put("name", "fromModel");
         model.put("nullable", null);
 
-        ThymeleafWebContext ctx = ThymeleafWebContext.forRender(model, Locale.US, req, localResp,
-                layeredProvider());
-        assertTrue(ctx.getVariableNames().isEmpty(),
-                "渲染上下文必须返回空变量名，跳过 StandardEngineContextFactory 的变量复制");
+        ThymeleafWebContext ctx = ThymeleafWebContext.forRender(model, Locale.US, req, localResp, layeredProvider());
+        assertTrue(ctx.getVariableNames().isEmpty(), "渲染上下文必须返回空变量名，跳过 StandardEngineContextFactory 的变量复制");
 
         IWebExchange exchange = ctx.getExchange();
         assertEquals("fromModel", exchange.getAttributeValue("name"), "model 优先于 delegate");
@@ -278,8 +276,7 @@ class ThymeleafWebContextTest {
         assertNull(exchange.getAttributeValue("name"));
         exchange.removeAttribute("delegateOnly");
         assertFalse(exchange.containsAttribute("delegateOnly"));
-        assertEquals(java.util.Set.of("nullable", "user", "sessionOnly", "newNull"),
-                exchange.getAllAttributeNames());
+        assertEquals(java.util.Set.of("nullable", "user", "sessionOnly", "newNull"), exchange.getAllAttributeNames());
         assertEquals(4, exchange.getAttributeCount());
     }
 
@@ -366,56 +363,54 @@ class ThymeleafWebContextTest {
 
             @Override
             public IWebExchange createExchange(WebServerHttpRequest r, WebServerHttpResponse p) {
-                io.springperf.web.view.exchange.PerfWebExchange exchange =
-                        new io.springperf.web.view.exchange.PerfWebExchange(r, p) {
+                io.springperf.web.view.exchange.PerfWebExchange exchange = new io.springperf.web.view.exchange.PerfWebExchange(
+                        r, p) {
+                    @Override
+                    public IWebSession getSession() {
+                        return new IWebSession() {
+                            private final Map<String, Object> attrs = Map.of("user", "sessUser", "nullable",
+                                    "sessNullable", "sessionOnly", "sessOnly");
+
                             @Override
-                            public IWebSession getSession() {
-                                return new IWebSession() {
-                                    private final Map<String, Object> attrs = Map.of(
-                                            "user", "sessUser",
-                                            "nullable", "sessNullable",
-                                            "sessionOnly", "sessOnly");
+                            public boolean exists() {
+                                return true;
+                            }
 
-                                    @Override
-                                    public boolean exists() {
-                                        return true;
-                                    }
+                            @Override
+                            public boolean containsAttribute(String name) {
+                                return attrs.containsKey(name);
+                            }
 
-                                    @Override
-                                    public boolean containsAttribute(String name) {
-                                        return attrs.containsKey(name);
-                                    }
+                            @Override
+                            public int getAttributeCount() {
+                                return attrs.size();
+                            }
 
-                                    @Override
-                                    public int getAttributeCount() {
-                                        return attrs.size();
-                                    }
+                            @Override
+                            public java.util.Set<String> getAllAttributeNames() {
+                                return attrs.keySet();
+                            }
 
-                                    @Override
-                                    public java.util.Set<String> getAllAttributeNames() {
-                                        return attrs.keySet();
-                                    }
+                            @Override
+                            public Map<String, Object> getAttributeMap() {
+                                return attrs;
+                            }
 
-                                    @Override
-                                    public Map<String, Object> getAttributeMap() {
-                                        return attrs;
-                                    }
+                            @Override
+                            public Object getAttributeValue(String name) {
+                                return attrs.get(name);
+                            }
 
-                                    @Override
-                                    public Object getAttributeValue(String name) {
-                                        return attrs.get(name);
-                                    }
+                            @Override
+                            public void setAttributeValue(String name, Object value) {
+                            }
 
-                                    @Override
-                                    public void setAttributeValue(String name, Object value) {
-                                    }
-
-                                    @Override
-                                    public void removeAttribute(String name) {
-                                    }
-                                };
+                            @Override
+                            public void removeAttribute(String name) {
                             }
                         };
+                    }
+                };
                 exchange.setAttributeValue("name", "delegateName");
                 exchange.setAttributeValue("delegateOnly", "deleg");
                 return exchange;

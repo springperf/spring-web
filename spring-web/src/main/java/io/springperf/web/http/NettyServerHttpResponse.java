@@ -162,8 +162,7 @@ public class NettyServerHttpResponse extends BaseWebServerHttpResponse implement
 
     /** 写入 Content-Length 数值：0 复用字面量，正数用无字符串分配的 CharSequence 视图。 */
     private static void setContentLength(HttpHeaders headers, long length) {
-        CharSequence value = length == 0 ? "0"
-                : (length > 0 ? new NumericHeaderValue(length) : Long.toString(length));
+        CharSequence value = length == 0 ? "0" : (length > 0 ? new NumericHeaderValue(length) : Long.toString(length));
         headers.set(HttpHeaderNames.CONTENT_LENGTH, value);
     }
 

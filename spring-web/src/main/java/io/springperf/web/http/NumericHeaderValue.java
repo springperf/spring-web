@@ -3,20 +3,16 @@ package io.springperf.web.http;
 /**
  * 非负 long 的十进制 {@link CharSequence} 视图，供 Netty header 值直接存储。
  * <p>
- * Netty {@code HttpHeaders.setInt/setLong} 会经 {@code Integer/Long.toString} 每响应分配一个 String 及内部 byte[]；
- * 而响应头编码器直接按 CharSequence 写出 ASCII 字节。本类只保留 long 与位数，零额外字符串分配；
- * {@link #toString()} 仅在调用方主动读取 header 字符串时生成。
+ * Netty {@code HttpHeaders.setInt/setLong} 会经 {@code Integer/Long.toString} 每响应分配一个 String 及内部 byte[]； 而响应头编码器直接按
+ * CharSequence 写出 ASCII 字节。本类只保留 long 与位数，零额外字符串分配； {@link #toString()} 仅在调用方主动读取 header 字符串时生成。
  * </p>
  */
 final class NumericHeaderValue implements CharSequence {
 
-    private static final long[] POW10 = {
-            1L, 10L, 100L, 1_000L, 10_000L, 100_000L, 1_000_000L, 10_000_000L,
-            100_000_000L, 1_000_000_000L, 10_000_000_000L, 100_000_000_000L,
-            1_000_000_000_000L, 10_000_000_000_000L, 100_000_000_000_000L,
-            1_000_000_000_000_000L, 10_000_000_000_000_000L,
-            100_000_000_000_000_000L, 1_000_000_000_000_000_000L
-    };
+    private static final long[] POW10 = { 1L, 10L, 100L, 1_000L, 10_000L, 100_000L, 1_000_000L, 10_000_000L,
+            100_000_000L, 1_000_000_000L, 10_000_000_000L, 100_000_000_000L, 1_000_000_000_000L, 10_000_000_000_000L,
+            100_000_000_000_000L, 1_000_000_000_000_000L, 10_000_000_000_000_000L, 100_000_000_000_000_000L,
+            1_000_000_000_000_000_000L };
 
     private final long value;
     private final int length;

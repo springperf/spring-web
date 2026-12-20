@@ -524,8 +524,7 @@ class ViewReturnValueResolverTest {
         ViewReturnValueResolver.applyContentType(view, resp);
 
         assertEquals("text/html;charset=UTF-8", first);
-        assertSame(first, headers.getFirst(HttpHeaders.CONTENT_TYPE),
-                "默认 Content-Type 应按 charset 缓存，不再每渲染拼接字符串");
+        assertSame(first, headers.getFirst(HttpHeaders.CONTENT_TYPE), "默认 Content-Type 应按 charset 缓存，不再每渲染拼接字符串");
     }
 
     @Test

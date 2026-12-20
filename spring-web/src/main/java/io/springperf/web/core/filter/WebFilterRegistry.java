@@ -161,8 +161,8 @@ public class WebFilterRegistry extends WebComponentContainer {
     }
 
     /**
-     * 运行时按目标路径与派发类型选择 filter：forward/include 的 URL 匹配针对目标路径（Servlet 规范语义）。
-     * 无匹配时返回 {@code null}，避免常见的无嵌套 filter 场景为委派链额外创建空列表。
+     * 运行时按目标路径与派发类型选择 filter：forward/include 的 URL 匹配针对目标路径（Servlet 规范语义）。 无匹配时返回 {@code null}，避免常见的无嵌套 filter
+     * 场景为委派链额外创建空列表。
      */
     private List<WebFilter> initFiltersForDispatch(WebServerHttpRequest request, DispatcherType dispatcherType) {
         List<WebFilter> filters = null;

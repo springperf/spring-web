@@ -63,9 +63,8 @@ public class JacksonHttpBodyConverter extends BaseWebComponent implements HttpBo
     private ObjectMapper mapper;
 
     /**
-     * ObjectWriter 是不可变/线程安全的；缓存默认和最近 JsonView 的 writer，避免每响应调用
-     * mapper.writer()/writerWithView() 重新创建 ObjectWriter。缓存同时校验 mapper/config/factory/
-     * serializerFactory 身份，运行期重新配置 mapper 后自动重建，避免固化旧序列化配置。
+     * ObjectWriter 是不可变/线程安全的；缓存默认和最近 JsonView 的 writer，避免每响应调用 mapper.writer()/writerWithView() 重新创建
+     * ObjectWriter。缓存同时校验 mapper/config/factory/ serializerFactory 身份，运行期重新配置 mapper 后自动重建，避免固化旧序列化配置。
      */
     private volatile CachedWriter defaultWriter;
     private volatile CachedWriter viewWriter;

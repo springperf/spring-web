@@ -38,8 +38,7 @@ public class PathPatternRouter implements Router {
     private static final int MATCH_CACHE_MASK = MATCH_CACHE_SLOTS - 1;
     private static final Object NO_MATCH = new Object();
     /**
-     * 线程本地直接映射匹配缓存：固定 pathRule 下缓存 path → uriVariables/无匹配。
-     * 不缓存 simpleRouter 的条件结果；槽位覆写不分配 Map Entry，避免动态路径缓存污染。
+     * 线程本地直接映射匹配缓存：固定 pathRule 下缓存 path → uriVariables/无匹配。 不缓存 simpleRouter 的条件结果；槽位覆写不分配 Map Entry，避免动态路径缓存污染。
      */
     private static final ThreadLocal<MatchCache> MATCH_CACHE = ThreadLocal.withInitial(MatchCache::new);
     private final int matchCacheHash = System.identityHashCode(this);
@@ -92,8 +91,7 @@ public class PathPatternRouter implements Router {
         PathContainer.Options options = parser.getPathOptions();
         boolean caseSensitive = parser.isCaseSensitive();
         boolean optionalTrailingSeparator = parser.isMatchOptionalTrailingSeparator();
-        if (cache.configInitialized && cache.pathOptions == options
-                && cache.caseSensitive == caseSensitive
+        if (cache.configInitialized && cache.pathOptions == options && cache.caseSensitive == caseSensitive
                 && cache.optionalTrailingSeparator == optionalTrailingSeparator) {
             return;
         }

@@ -14,8 +14,8 @@ public abstract class AbstractFastFailHttpServletRequest implements HttpServletR
 
     private static final AtomicLong REQUEST_ID_COUNTER = new AtomicLong(1);
     /**
-     * Servlet 6 请求标识，首次读取时才生成。绝大多数请求不会调用 getRequestId / getProtocolRequestId /
-     * getServletConnection，构造期预生成会长驻一个 String 及其 byte[]。
+     * Servlet 6 请求标识，首次读取时才生成。绝大多数请求不会调用 getRequestId / getProtocolRequestId / getServletConnection，构造期预生成会长驻一个 String
+     * 及其 byte[]。
      */
     private volatile String requestId;
 

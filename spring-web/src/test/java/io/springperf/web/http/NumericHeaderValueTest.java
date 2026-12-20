@@ -8,8 +8,7 @@ class NumericHeaderValueTest {
 
     @Test
     void digitsMatchLongToStringForBoundaryValues() {
-        long[] values = {0L, 1L, 9L, 10L, 99L, 100L, 12345L, 999_999_999L,
-                Long.MAX_VALUE / 10, Long.MAX_VALUE};
+        long[] values = { 0L, 1L, 9L, 10L, 99L, 100L, 12345L, 999_999_999L, Long.MAX_VALUE / 10, Long.MAX_VALUE };
         for (long v : values) {
             String expected = Long.toString(v);
             NumericHeaderValue value = new NumericHeaderValue(v);

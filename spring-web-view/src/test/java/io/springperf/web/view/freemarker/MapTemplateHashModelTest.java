@@ -107,8 +107,7 @@ class MapTemplateHashModelTest {
                 return null;
             }
         };
-        MapTemplateHashModel hash = new MapTemplateHashModel(Collections.singletonMap("name", "Perf"),
-                unsupported);
+        MapTemplateHashModel hash = new MapTemplateHashModel(Collections.singletonMap("name", "Perf"), unsupported);
         assertThrows(TemplateModelException.class, hash::getAPI);
     }
 

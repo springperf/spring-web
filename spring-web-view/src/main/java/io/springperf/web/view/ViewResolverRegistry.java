@@ -150,9 +150,8 @@ public class ViewResolverRegistry extends WebComponentContainer {
      * 协商视图解析：先按 Accept 优先级尝试已注册后缀，最后才回退原始视图名。
      * <p>
      * 不为每个后缀预先创建 {@code NegotiationCandidate}/列表/排序：用 {@code int[]} 记录每个后缀命中的最优 Accept
-     * （仅至少有一个后缀命中时分配），每次挑出当前优先级最高的后缀，再拼接视图名并尝试解析；候选顺序与「特异性 →
-     * 质量值 → Accept 原序」整表排序结果一致（同优先级时保持注册顺序）。原始视图的 {@code text/html;q=0} 兜底检查
-     * 延后到协商候选全部未命中时，避免命中场景多做一次 Accept 扫描。
+     * （仅至少有一个后缀命中时分配），每次挑出当前优先级最高的后缀，再拼接视图名并尝试解析；候选顺序与「特异性 → 质量值 → Accept 原序」整表排序结果一致（同优先级时保持注册顺序）。原始视图的
+     * {@code text/html;q=0} 兜底检查 延后到协商候选全部未命中时，避免命中场景多做一次 Accept 扫描。
      * </p>
      */
     private View resolveNegotiated(String viewName, Locale locale, WebServerHttpRequest req, HttpHeaders headers) {
