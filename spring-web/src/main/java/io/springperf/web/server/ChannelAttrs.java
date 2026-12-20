@@ -73,8 +73,7 @@ public final class ChannelAttrs {
     public boolean compressionSkip;
 
     /**
-     * 响应写完成后的 pipelining 排空监听器：同一连接的所有响应复用同一实例，避免每响应分配匿名监听器。
-     * 只持有本连接的 ctx/attrs，不含请求级状态。
+     * 响应写完成后的 pipelining 排空监听器：同一连接的所有响应复用同一实例，避免每响应分配匿名监听器。 只持有本连接的 ctx/attrs，不含请求级状态。
      */
     public WriteRespEventListener pipeliningCompletionListener;
 

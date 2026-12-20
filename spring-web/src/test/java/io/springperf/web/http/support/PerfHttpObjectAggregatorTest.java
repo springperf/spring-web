@@ -289,10 +289,8 @@ class PerfHttpObjectAggregatorTest {
         EmbeddedChannel channel = new EmbeddedChannel(new io.netty.handler.codec.http.HttpServerCodec(),
                 new PerfHttpObjectAggregator(1024));
         try {
-            channel.writeInbound(Unpooled.copiedBuffer(
-                    "GET /first?q=1 HTTP/1.1\r\nHost: example.test\r\n\r\n"
-                            + "GET /legacy HTTP/1.0\r\nConnection: keep-alive\r\n\r\n",
-                    StandardCharsets.UTF_8));
+            channel.writeInbound(Unpooled.copiedBuffer("GET /first?q=1 HTTP/1.1\r\nHost: example.test\r\n\r\n"
+                    + "GET /legacy HTTP/1.0\r\nConnection: keep-alive\r\n\r\n", StandardCharsets.UTF_8));
 
             FullHttpRequest first = (FullHttpRequest) channel.readInbound();
             FullHttpRequest second = (FullHttpRequest) channel.readInbound();

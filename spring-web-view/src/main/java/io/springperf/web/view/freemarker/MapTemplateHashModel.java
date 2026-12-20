@@ -19,12 +19,12 @@ import java.util.Objects;
 import java.util.SortedMap;
 
 /**
- * 轻量 Map 根 dataModel 适配：实现 {@link TemplateHashModelEx2}，让 {@code Template#createProcessingEnvironment}
- * 直接使用该对象，跳过 {@code DefaultObjectWrapper#wrap} → {@code DefaultMapAdapter} 的每请求包装路径。
+ * 轻量 Map 根 dataModel 适配：实现 {@link TemplateHashModelEx2}，让 {@code Template#createProcessingEnvironment} 直接使用该对象，跳过
+ * {@code DefaultObjectWrapper#wrap} → {@code DefaultMapAdapter} 的每请求包装路径。
  * <p>
- * 语义对齐 FreeMarker {@code DefaultMapAdapter}：值经 {@link ObjectWrapper#wrap(Object)} 延迟包装（{@link TemplateModel} 直通）、
- * 单字符 key 在非 {@link SortedMap} 下支持 {@link Character} 键回退、显式 null 值按 ObjectWrapper 的 wrap(null) 结果处理，
- * 并支持 {@code ?keys}/{@code ?values}/{@code ?size}/键值对遍历与 {@code ?api}。
+ * 语义对齐 FreeMarker {@code DefaultMapAdapter}：值经 {@link ObjectWrapper#wrap(Object)} 延迟包装（{@link TemplateModel} 直通）、 单字符
+ * key 在非 {@link SortedMap} 下支持 {@link Character} 键回退、显式 null 值按 ObjectWrapper 的 wrap(null) 结果处理， 并支持
+ * {@code ?keys}/{@code ?values}/{@code ?size}/键值对遍历与 {@code ?api}。
  * </p>
  */
 final class MapTemplateHashModel implements TemplateHashModelEx2, AdapterTemplateModel, WrapperTemplateModel,

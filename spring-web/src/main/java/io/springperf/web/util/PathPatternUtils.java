@@ -29,9 +29,8 @@ public class PathPatternUtils {
     private static final RouteMatcher PATTERN_ROUTE_MATCHER = new PathPatternRouteMatcher(PARSER);
 
     /**
-     * 内部路由匹配专用：保持 PathPatternRouteMatcher 语义，但去掉每次 getPathPattern() 的
-     * computeIfAbsent(parser::parse) 绑定方法引用分配，并复用内部 PathContainer 进行匹配。
-     * 其产出的 FastRoute 仅与 getFastPatternRouteMatcher()/PathPatternRouter 内部配合使用。
+     * 内部路由匹配专用：保持 PathPatternRouteMatcher 语义，但去掉每次 getPathPattern() 的 computeIfAbsent(parser::parse) 绑定方法引用分配，并复用内部
+     * PathContainer 进行匹配。 其产出的 FastRoute 仅与 getFastPatternRouteMatcher()/PathPatternRouter 内部配合使用。
      */
     private static final RouteMatcher FAST_PATTERN_ROUTE_MATCHER = new FastPatternRouteMatcher(PARSER);
 
@@ -40,9 +39,8 @@ public class PathPatternUtils {
     private static final RouteMatcher PATH_ROUTE_MATCHER = new SimpleRouteMatcher(MATCHER);
 
     /**
-     * 跨请求复用不可变解析结果：避免重复构建 DefaultPathContainer/DefaultPathSegment/解码子串。
-     * 采用线程本地直接映射槽位：命中只读共享不可变 route；未命中（如高基数动态 ID）只覆盖槽位引用，
-     * 不为每个唯一 path 创建 CHM Entry，避免动态路径场景反而增加分配；固定槽数保证内存有界。
+     * 跨请求复用不可变解析结果：避免重复构建 DefaultPathContainer/DefaultPathSegment/解码子串。 采用线程本地直接映射槽位：命中只读共享不可变 route；未命中（如高基数动态
+     * ID）只覆盖槽位引用， 不为每个唯一 path 创建 CHM Entry，避免动态路径场景反而增加分配；固定槽数保证内存有界。
      */
     private static final int MAX_CACHEABLE_PATH_LENGTH = 512;
     private static final int ROUTE_CACHE_SLOTS = 256;
@@ -56,9 +54,8 @@ public class PathPatternUtils {
     /**
      * 解析请求路径为可复用的 {@link RouteMatcher.Route}。
      * <p>
-     * 缓存对象是 Spring {@link PathPatternRouteMatcher#parseRoute(String)} 产出的不可变
-     * {@code PathContainerRoute}（其内部 {@code PathContainer}、路径段与矩阵参数均不可修改），
-     * 同路径跨请求只读共享；按 parser 的 pathOptions 隔离缓存，避免运行期配置变更读到旧结果。
+     * 缓存对象是 Spring {@link PathPatternRouteMatcher#parseRoute(String)} 产出的不可变 {@code PathContainerRoute}（其内部
+     * {@code PathContainer}、路径段与矩阵参数均不可修改）， 同路径跨请求只读共享；按 parser 的 pathOptions 隔离缓存，避免运行期配置变更读到旧结果。
      * 超长路径不缓存；解析异常不缓存。调用方不得依赖 route 对象身份，也不得修改 route 内部状态。
      * </p>
      */
@@ -104,18 +101,16 @@ public class PathPatternUtils {
     }
 
     /**
-     * 内部快速 matcher：仅供 {@code PathPatternRouter} 等内部高频路径使用。
-     * 其 {@code parseRoute} 产出内部 FastRoute，不保证与外部原生 {@link PathPatternRouteMatcher} 互通；
-     * 外部扩展请使用 {@link #getPatternRouteMatcher()}。
+     * 内部快速 matcher：仅供 {@code PathPatternRouter} 等内部高频路径使用。 其 {@code parseRoute} 产出内部 FastRoute，不保证与外部原生
+     * {@link PathPatternRouteMatcher} 互通； 外部扩展请使用 {@link #getPatternRouteMatcher()}。
      */
     public static RouteMatcher getFastPatternRouteMatcher() {
         return FAST_PATTERN_ROUTE_MATCHER;
     }
 
     /**
-     * 轻量 PathPatternRouteMatcher：使用自有 PathPattern 缓存避免每次绑定方法引用 lambda；
-     * 同时短路既有 PathContainer，不做重复 route 断言。非本匹配器产出的 Route 仍委托父类，
-     * 保持外部自行创建 PathPatternRouteMatcher 时的跨实例兼容性。
+     * 轻量 PathPatternRouteMatcher：使用自有 PathPattern 缓存避免每次绑定方法引用 lambda； 同时短路既有 PathContainer，不做重复 route 断言。非本匹配器产出的
+     * Route 仍委托父类， 保持外部自行创建 PathPatternRouteMatcher 时的跨实例兼容性。
      */
     private static final class FastPatternRouteMatcher extends PathPatternRouteMatcher {
 
@@ -143,8 +138,7 @@ public class PathPatternUtils {
         @Override
         public Map<String, String> matchAndExtract(String pattern, RouteMatcher.Route route) {
             if (route instanceof FastRoute) {
-                PathPattern.PathMatchInfo info = getPattern(pattern)
-                        .matchAndExtract(((FastRoute) route).pathContainer);
+                PathPattern.PathMatchInfo info = getPattern(pattern).matchAndExtract(((FastRoute) route).pathContainer);
                 return info != null ? info.getUriVariables() : null;
             }
             return super.matchAndExtract(pattern, route);

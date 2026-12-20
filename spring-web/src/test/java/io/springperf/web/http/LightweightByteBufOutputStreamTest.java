@@ -17,13 +17,13 @@ class LightweightByteBufOutputStreamTest {
         ByteBuf buf = Unpooled.buffer();
         try {
             OutputStream out = new LightweightByteBufOutputStream(buf);
-            out.write(new byte[] {1, 2, 3});
+            out.write(new byte[] { 1, 2, 3 });
             out.write(4);
-            out.write(new byte[] {5, 6, 7}, 1, 2);
+            out.write(new byte[] { 5, 6, 7 }, 1, 2);
             out.flush();
             out.close();
 
-            byte[] expected = {1, 2, 3, 4, 6, 7};
+            byte[] expected = { 1, 2, 3, 4, 6, 7 };
             byte[] actual = new byte[buf.readableBytes()];
             buf.readBytes(actual);
             assertEquals(expected.length, actual.length);
@@ -43,7 +43,7 @@ class LightweightByteBufOutputStreamTest {
         try {
             OutputStream out = new LightweightByteBufOutputStream(buf);
             out.close();
-            out.write(new byte[] {9});
+            out.write(new byte[] { 9 });
             assertEquals(1, buf.readableBytes());
             assertEquals(9, buf.readByte());
         } finally {
@@ -56,8 +56,7 @@ class LightweightByteBufOutputStreamTest {
         ByteBuf buf = Unpooled.buffer();
         try {
             OutputStream out = new LightweightByteBufOutputStream(buf);
-            assertThrows(IndexOutOfBoundsException.class,
-                    () -> out.write(new byte[2], 2, 1));
+            assertThrows(IndexOutOfBoundsException.class, () -> out.write(new byte[2], 2, 1));
         } finally {
             buf.release();
         }

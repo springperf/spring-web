@@ -54,9 +54,9 @@ public class ThymeleafWebContext implements IWebContext {
     }
 
     /**
-     * 渲染专用上下文：{@link IContext#getVariableNames()} 返回空集，使
-     * {@code StandardEngineContextFactory} 不再把 model/session 复制进 LinkedHashMap 与 exchange；模板变量由
-     * {@link ModelBackedWebExchange} 直接按层读取（overlay &gt; model &gt; session &gt; 原 exchange）。
+     * 渲染专用上下文：{@link IContext#getVariableNames()} 返回空集，使 {@code StandardEngineContextFactory} 不再把 model/session 复制进
+     * LinkedHashMap 与 exchange；模板变量由 {@link ModelBackedWebExchange} 直接按层读取（overlay &gt; model &gt; session &gt; 原
+     * exchange）。
      */
     static ThymeleafWebContext forRender(Map<String, ?> model, Locale locale, WebServerHttpRequest req,
             WebServerHttpResponse resp, WebExchangeProvider provider) {
@@ -161,8 +161,7 @@ public class ThymeleafWebContext implements IWebContext {
     }
 
     /**
-     * 以 model/session 为只读下层、引擎写入为覆盖层的 {@link IWebExchange}：
-     * 引擎读取变量无需复制整张 map；写入（如 {@code th:with}/迭代变量）落到按需创建的 overlay。
+     * 以 model/session 为只读下层、引擎写入为覆盖层的 {@link IWebExchange}： 引擎读取变量无需复制整张 map；写入（如 {@code th:with}/迭代变量）落到按需创建的 overlay。
      */
     private static final class ModelBackedWebExchange implements IWebExchange {
 

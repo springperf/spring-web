@@ -16,8 +16,7 @@ import io.netty.util.AbstractReferenceCounted;
  * 无请求体 GET/HEAD 的轻量 {@link FullHttpRequest} 视图。
  * <p>
  * 直接委托原始 {@link HttpRequest} 的请求行 / headers / decoderResult，空内容复用不可变的
- * {@link Unpooled#EMPTY_BUFFER}，引用计数由本对象自身维护，避免为每个无体请求额外分配
- * {@link DefaultFullHttpRequest} 与可计数的空内容 buffer。
+ * {@link Unpooled#EMPTY_BUFFER}，引用计数由本对象自身维护，避免为每个无体请求额外分配 {@link DefaultFullHttpRequest} 与可计数的空内容 buffer。
  * </p>
  * <p>
  * copy/duplicate/replace 仍按 Netty 原语义返回独立的 {@link DefaultFullHttpRequest}，保证冷路径兼容。

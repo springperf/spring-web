@@ -163,9 +163,7 @@ class ThymeleafViewResolverTest {
     @Test
     void viewRender_modelSessionDelegateAndEngineLocals_allResolved() throws Exception {
         org.thymeleaf.web.IWebSession session = new org.thymeleaf.web.IWebSession() {
-            private final Map<String, Object> attrs = Map.of(
-                    "user", "sessUser",
-                    "nullable", "sessNullable",
+            private final Map<String, Object> attrs = Map.of("user", "sessUser", "nullable", "sessNullable",
                     "sessionOnly", "sessOnly");
 
             @Override
@@ -214,13 +212,13 @@ class ThymeleafViewResolverTest {
 
             @Override
             public org.thymeleaf.web.IWebExchange createExchange(WebServerHttpRequest r, WebServerHttpResponse p) {
-                io.springperf.web.view.exchange.PerfWebExchange exchange =
-                        new io.springperf.web.view.exchange.PerfWebExchange(r, p) {
-                            @Override
-                            public org.thymeleaf.web.IWebSession getSession() {
-                                return session;
-                            }
-                        };
+                io.springperf.web.view.exchange.PerfWebExchange exchange = new io.springperf.web.view.exchange.PerfWebExchange(
+                        r, p) {
+                    @Override
+                    public org.thymeleaf.web.IWebSession getSession() {
+                        return session;
+                    }
+                };
                 exchange.setAttributeValue("delegateOnly", "deleg");
                 return exchange;
             }

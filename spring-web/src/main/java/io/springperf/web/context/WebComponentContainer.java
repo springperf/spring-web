@@ -34,10 +34,9 @@ public class WebComponentContainer extends BaseWebComponent {
     protected Map<Class, Function<?, ? extends WebComponent>> autoRegisterComponentMap = new ConcurrentHashMap<>();
 
     /**
-     * 单命中快路径的类型索引。getWebComponent 在每请求路径上被反复调用；即使快路径不建 ArrayList，遍历
-     * ConcurrentHashMap.values() 仍会产生 ValueIterator（JFR 实测占服务端分配约 8%~10%）。组件集合只在启动期/配置
-     * 变更时改变，因此按类型缓存「唯一命中」的结果，请求期只做一次 HashMap.get、零分配；多命中仍走原排序路径
-     * 保持 @Order 语义。注册/销毁时 invalidate。
+     * 单命中快路径的类型索引。getWebComponent 在每请求路径上被反复调用；即使快路径不建 ArrayList，遍历 ConcurrentHashMap.values() 仍会产生 ValueIterator（JFR
+     * 实测占服务端分配约 8%~10%）。组件集合只在启动期/配置 变更时改变，因此按类型缓存「唯一命中」的结果，请求期只做一次 HashMap.get、零分配；多命中仍走原排序路径 保持 @Order 语义。注册/销毁时
+     * invalidate。
      */
     /** 未命中哨兵：必须缓存「该类型不存在」，避免无该组件的嵌套容器/回退路径每次全表遍历。 */
     private static final WebComponent NO_COMPONENT = new BaseWebComponent() {
@@ -48,16 +47,14 @@ public class WebComponentContainer extends BaseWebComponent {
     };
 
     /**
-     * 单命中/未命中的类型索引。组件集合只在启动期/配置变更时改变，请求期只读；注册/销毁时整体失效。
-     * 多命中不缓存（需按 @Order 排序，结果虽稳定但数量少，保留原路径）。
+     * 单命中/未命中的类型索引。组件集合只在启动期/配置变更时改变，请求期只读；注册/销毁时整体失效。 多命中不缓存（需按 @Order 排序，结果虽稳定但数量少，保留原路径）。
      */
     private volatile Map<Class<?>, WebComponent> primaryByType = Map.of();
 
     /**
      * 类型索引的代际：每次失效（注册/销毁）自增。扫描结论只在与扫描开始时代际一致时才写入索引。
      * <p>
-     * 没有这层校验时「读-改-写」会复活过期结论：读线程在扫描前看到空集合，注册线程随后完成注册并失效索引，
-     * 读线程再把「不存在」写回，负缓存就把新组件永久挡在索引外。
+     * 没有这层校验时「读-改-写」会复活过期结论：读线程在扫描前看到空集合，注册线程随后完成注册并失效索引， 读线程再把「不存在」写回，负缓存就把新组件永久挡在索引外。
      * </p>
      */
     private final AtomicLong typeIndexGeneration = new AtomicLong();
