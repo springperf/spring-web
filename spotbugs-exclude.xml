@@ -1072,6 +1072,65 @@
         <Method name="sendRedirect"/>
         <Bug pattern="RV_RETURN_VALUE_IGNORED_NO_SIDE_EFFECT"/>
     </Match>
+
+    <!-- LightweightByteBufOutputStream 必须直接持有调用方提供的 ByteBuf 就地写入；
+         复制/接管 buffer 会破坏 OutputStream 语义与调用方生命周期管理，EI_EXPOSE_REP2 为设计使然。 -->
+    <Match>
+        <Class name="io.springperf.web.http.LightweightByteBufOutputStream"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <!-- AsyncFilterChain 持有共享 DispatcherHandler 单例；链对象自身无状态，按路由缓存跨请求共享，构造注入非泄漏。 -->
+    <Match>
+        <Class name="io.springperf.web.core.filter.AsyncFilterChain"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <!-- WebRequestHeaders 保留 getHeaders()==null 容错（Mockito/自定义测试替身），
+         接口非空注解导致 SpotBugs 将其判为冗余判空；有 nullHeaders 回落测试锁定该契约。 -->
+    <Match>
+        <Class name="io.springperf.web.http.WebRequestHeaders"/>
+        <Bug pattern="RCN_REDUNDANT_NULLCHECK_OF_NONNULL_VALUE"/>
+    </Match>
+    <!-- PerfAsyncWebRequest.asyncFilterIndex 只在异步派发线程读写，跨线程交接由 dispatch() 的
+         state CAS（ASYNC_STARTED -> DISPATCHED）建立 happens-before；与字段注释一致，无需 volatile。 -->
+    <Match>
+        <Class name="io.springperf.web.core.async.PerfAsyncWebRequest"/>
+        <Field name="asyncFilterIndex"/>
+        <Bug pattern="AT_STALE_THREAD_WRITE_OF_PRIMITIVE"/>
+    </Match>
+    <!-- ViewResolverRegistry 保留 request.getHeaders()==null 的容错（请求无 headers/测试替身），
+         接口非空注解导致 SpotBugs 判为冗余判空；现有行为直接退回普通名称解析。 -->
+    <Match>
+        <Class name="io.springperf.web.view.ViewResolverRegistry"/>
+        <Method name="resolve"/>
+        <Bug pattern="RCN_REDUNDANT_NULLCHECK_OF_NONNULL_VALUE"/>
+    </Match>
+    <!-- MapTemplateHashModel 对齐 FreeMarker DefaultMapAdapter：显式 null key 或排序 Map 的类型不兼容键
+         可能抛 NPE/CCE，统一包装为 TemplateModelException 是既定契约；model/objectWrapper 是模板数据视图，
+         按 FreeMarker Adapter/ Wrapper 契约需返回原模型对象，且该适配器不参与 Java 序列化持久化。 -->
+    <Match>
+        <Class name="io.springperf.web.view.freemarker.MapTemplateHashModel"/>
+        <Bug pattern="DCN_NULLPOINTER_EXCEPTION"/>
+    </Match>
+    <Match>
+        <Class name="io.springperf.web.view.freemarker.MapTemplateHashModel"/>
+        <Bug pattern="EI_EXPOSE_REP"/>
+    </Match>
+    <Match>
+        <Class name="io.springperf.web.view.freemarker.MapTemplateHashModel"/>
+        <Bug pattern="SE_BAD_FIELD"/>
+    </Match>
+    <!-- MapTemplateHashModel 为兼容 FreeMarker 对单字符键的 Character 查找，会对 Map<String,?> 使用 Character key；
+         这是 DefaultMapAdapter 对齐测试锁定的刻意行为，非类型错误。 -->
+    <Match>
+        <Class name="io.springperf.web.view.freemarker.MapTemplateHashModel"/>
+        <Bug pattern="GC_UNRELATED_TYPES"/>
+    </Match>
+    <!-- SessionFlushListener 是响应写完成回调，必须持有触发它的请求以读取 RequestContext/WebContext
+         完成会话持久化；回调生命周期严格短于该请求，非外部可变状态泄漏。 -->
+    <Match>
+        <Class name="io.springperf.web.support.servlet.session.PerfHttpSessionManager$SessionFlushListener"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
     <Match>
         <Class name="io.springperf.web.support.servlet.PerfHttpServletResponse"/>
         <Method name="resetBuffer"/>

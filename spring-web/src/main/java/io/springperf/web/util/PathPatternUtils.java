@@ -63,20 +63,21 @@ public class PathPatternUtils {
      * </p>
      */
     public static RouteMatcher.Route getPatternRoute(String path) {
-        if (path == null || path.isEmpty() || path.length() > MAX_CACHEABLE_PATH_LENGTH) {
-            return FAST_PATTERN_ROUTE_MATCHER.parseRoute(path);
+        String targetPath = java.util.Objects.requireNonNull(path, "path");
+        if (targetPath.isEmpty() || targetPath.length() > MAX_CACHEABLE_PATH_LENGTH) {
+            return FAST_PATTERN_ROUTE_MATCHER.parseRoute(targetPath);
         }
         RouteCache cache = ROUTE_CACHE.get();
         PathContainer.Options options = PARSER.getPathOptions();
         if (cache.options != options) {
             cache.reset(options);
         }
-        int slot = (path.hashCode() ^ (path.hashCode() >>> 16)) & ROUTE_CACHE_MASK;
-        if (path.equals(cache.paths[slot])) {
+        int slot = (targetPath.hashCode() ^ (targetPath.hashCode() >>> 16)) & ROUTE_CACHE_MASK;
+        if (targetPath.equals(cache.paths[slot])) {
             return cache.routes[slot];
         }
-        RouteMatcher.Route parsed = FAST_PATTERN_ROUTE_MATCHER.parseRoute(path);
-        cache.paths[slot] = path;
+        RouteMatcher.Route parsed = FAST_PATTERN_ROUTE_MATCHER.parseRoute(targetPath);
+        cache.paths[slot] = targetPath;
         cache.routes[slot] = parsed;
         return parsed;
     }

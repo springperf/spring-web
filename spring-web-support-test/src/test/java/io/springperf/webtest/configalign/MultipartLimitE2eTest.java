@@ -57,6 +57,17 @@ class MultipartLimitE2eTest {
     }
 
     @Test
+    void rejectedUpload_thenSmallUploadSucceedsOnFreshConnection() throws Exception {
+        try (okhttp3.Response rejected = upload("limit-big.bin", 8 * 1024)) {
+            assertEquals(413, rejected.code());
+            assertEquals("close", rejected.header("Connection"), "413 应明确关闭连接，避免连接池复用后下个请求被丢弃");
+        }
+        try (okhttp3.Response ok = upload("limit-small.bin", 100)) {
+            assertEquals(200, ok.code(), "超限连接关闭后，客户端新连接上的上传应成功");
+        }
+    }
+
+    @Test
     void exceedingLimit_returns413() throws Exception {
         okhttp3.Response resp = upload("big.bin", 8 * 1024);
         try {
