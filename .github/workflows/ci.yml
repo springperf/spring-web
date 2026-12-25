@@ -31,7 +31,7 @@ jobs:
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: ${{ matrix.java }}
-          distribution: temurin
+          distribution: corretto
           cache: maven
 
       - name: Build and test
@@ -115,7 +115,7 @@ jobs:
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: 17
-          distribution: temurin
+          distribution: corretto
           cache: maven
 
       - name: Test spring-web + starter on Spring Boot ${{ matrix.boot }}
@@ -148,7 +148,7 @@ jobs:
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: 17
-          distribution: temurin
+          distribution: corretto
           cache: maven
 
       - name: ByteBuf leak check (paranoid)
@@ -196,7 +196,7 @@ jobs:
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: 17
-          distribution: temurin
+          distribution: corretto
           cache: maven
 
       # 走 verify 绑定的门禁：SpotBugs check（Default 档：高+中优先级）+ modernizer（report-only，331 条待 triage）+ JaCoCo 报告，
@@ -243,7 +243,7 @@ jobs:
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: 17
-          distribution: temurin
+          distribution: corretto
           cache: maven
 
       - name: Resolve baseline tag
@@ -300,7 +300,7 @@ jobs:
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: 17
-          distribution: temurin
+          distribution: corretto
           cache: maven
 
       - name: Install the reactor for the javadoc run
