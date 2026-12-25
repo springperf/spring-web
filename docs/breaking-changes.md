@@ -13,6 +13,7 @@
 
 | 版本 | 日期 | 主题 |
 |------|------|------|
+| **2.7.9** | 2026-12-25 | 将 master 3.5.9 同步到 Boot 2.7 / javax 基线：派发类型感知 Filter 链与动态 Filter 派发声明、JSP 文件映射、`forward:` 视图与 Flash/RedirectAttributes、Spring MVC 视图/内容协商桥接；异步与 Filter 签名、视图后缀、响应状态字段与输出流契约调整 |
 | **3.5.9** | 2026-12-24 | 派发类型感知的 Filter 链与动态 Filter 派发声明、`forward:` 视图与 Flash/RedirectAttributes、Spring MVC 视图/内容协商桥接；视图后缀与协商模板命名对齐 Spring MVC，异步与 Filter 部分公开签名调整；响应基类受保护状态字段、请求/交换属性只读与懒创建契约调整 |
 | **4.1.8** | 2026-11-27 | 同步 3.5.8 变更到 Boot 4.1 基线（并新增 Boot 4.2 可选兼容）；Servlet 规范语义收紧、动态注册生效、批处理默认 2ms 攒批窗口、重复 `startAsync` 与日期头解析抛异常 |
 | **2.7.8** | 2026-11-26 | 支持的 Spring Boot 收敛为 2.7.x；预设 `Content-Type` 与返回值类型不匹配时改为显式失败 |
@@ -21,6 +22,22 @@
 | **3.5.7** | 2026-10-08 | 配置键对齐 Spring Boot / Tomcat：移除旧配置键别名，扩展点签名与兼容层类调整 |
 | **2.7.6** | 2026-09-10 | 模块拆分（`spring-web-support` → `spring-web-servlet` + `spring-web-mvc-support`）、`redirect:` 语义收紧、视图解析失败不再静默、生产级 Netty / 线程池默认值 |
 | **2.7.4** | 2026-08-06 | `JsonConverter` 接口新增抽象方法 `toJsonBytes(Object)` |
+
+---
+## [2.7.9] - 2026-12-25
+| 项 | 旧行为 | 新行为 |
+|---|---|---|
+| `AsyncSupportUtils.WEB_ASYNC_REQUEST_ATTRIBUTE` | `public static final RequestAttribute<PerfAsyncWebRequest>`，外部可直接读写异步持有者 | 改为私有，不再对外暴露；新增 `getAsyncWebRequestOrNull(WebServerHttpRequest)` 只读查询（未进入异步返回 `null`）。**迁移**：改用 `getAsyncWebRequestOrNull` / `isAsyncRequest`；不要依赖内部属性常量 |
+| `DispatcherHandler.asyncDispatch(WebServerHttpRequest, WebServerHttpResponse, Object)` | public 三参方法，直接传入并发结果并同步写回 | 改为 `asyncDispatch(WebServerHttpRequest, WebServerHttpResponse)`，并发结果从请求上已绑定的异步持有者读取；新增固定链末端 `asyncDispatchBody(WebServerHttpRequest, WebServerHttpResponse)`。**迁移**：调用方/子类覆写改为两参形式并确保结果已写入 `PerfAsyncWebRequest`；入口 `DispatcherHandler#asyncDispatch` 只在异步结果链内部使用 |
+| `ViewProperties.withoutSuffix(String, String)` | public 静态工具方法，供 Thymeleaf 去除已带后缀 | 方法移除；Thymeleaf 通过 `resolveResourceName` 按 `ContentTypeUtils.hasRecognizedFileExtension` 判定是否补后缀。**迁移**：外部若需去后缀请自行判空/判定后缀后截取，或直接传纯视图名 |
+| 动态 Filter 派发声明与 `isMatchAfter` | 仅支持 `REQUEST` 与追加链尾；非 `REQUEST` 或 `isMatchAfter=false` 在注册时抛 `UnsupportedOperationException`；`@WebFilter(dispatcherTypes=...)` 不生效 | 支持 `REQUEST`/`FORWARD`/`INCLUDE`/`ASYNC` 逐类型映射及 `isMatchAfter` 前插/后插；`ERROR` 仍不支持并在登记时抛 `UnsupportedOperationException`；`setAsyncSupported` 仍为全局开关（映射 `ASYNC` 时告警）。**迁移**：去掉含 `ERROR` 的声明；检查 `isMatchAfter=false` 的链序与 `@WebFilter` 声明的派发类型，确保与预期执行范围一致 |
+| Servlet Filter 在框架异步结果链的参与 | 2.7.8 异步结果写回直接由 `DispatcherHandler#asyncDispatch` 处理，不经过 Filter 链 | 异步结果链改由 `WebFilterRegistry#doAsyncFilter` 执行：Servlet Filter 适配器默认参与（不受声明的 `dispatcherTypes` 影响），原生 `WebFilter` 默认不参与。**迁移**：确认现有 Servlet Filter 可重复用于异步结果写回且幂等；不希望参与的过滤逻辑改写为原生 `WebFilter` 并覆盖 `runOnAsyncResultDispatch()` 返回 `false` |
+| Thymeleaf 视图后缀与协商模板命名 | 带可识别扩展名的视图名（如 `home.json`）会因引擎二次拼后缀/存在性探测不一致，协商相关命名未统一 | 带可识别扩展名（`.html`/`.json`/`.js`/`.css`/`.xml` 等）的视图名按原名解析、不再追加 `spring.thymeleaf.suffix`；内容协商模板按「视图名.扩展名」定位（如 `templates/home.json`），模板模式按最终扩展名决定。**迁移**：若此前依赖 `home.json.html` 之类文件或非标准扩展名写法，将模板改名为对应完整视图名文件；普通无后缀视图名行为不变 |
+| `WebMvcConfigurer#configureViewResolvers` / `#configureContentNegotiation` | 不支持：桥接层忽略这些回调，自定义 `ViewResolver` 或媒体类型映射不生效 | 通过 `WebMvcConfigurerBridge` 桥接并实际参与视图解析与内容协商（`SpringViewResolverAdapter` / `ContentNegotiationConfigurer`）。**迁移**：检查项目中原本可能被忽略的这两个回调配置，确认其 `ViewResolver` 顺序与 `mediaTypes`/`ignoreAcceptHeader`/`favorParameter` 设置符合预期 |
+| `BaseWebServerHttpResponse` 的 `handled` / `committed` / `streaming` / `streamCompleted` 字段 | `protected AtomicBoolean`（`streaming` / `streamCompleted` 为 `protected final`），外部子类可直接调用 `get/set/compareAndSet` | 改为 `protected volatile int`（`handled` / `committed` / `streamCompleted`）与 `protected volatile boolean`（`streaming`），新增 `protected void markStreaming()`；并发 CAS/可见性语义不变。**迁移**：外部子类不要直接访问字段，改用 `isHandled()`/`setHandled()`/`resetHandled()`、`isCommitted()`/`setCommitted()`、`isStreaming()`/`markStreaming()`、`markStreamCompleted()`/`isStreamCompleted()`；仅继承且不直接访问字段的代码无需修改 |
+| `spring.beetl.cache=true` 时的模板修改检查 | `ClasspathResourceLoader.autoCheck` 默认开启，每次 `getTemplate` 调用 `Resource#isModified`（`File.lastModified`），替换 `.btl` 文件后无需清缓存即可自动重新加载 | `cache=true` 时关闭 `autoCheck`，`cache=false` 保留自动检测；运行期替换/热改模板需调用 `BeetlViewResolver#invalidateCache()`（或 `ViewResolverRegistry#invalidateViewCaches()`），或设置 `spring.beetl.cache=false`。**迁移**：依赖自动热加载的项目改用 `cache=false`，或在模板发布后显式清理视图缓存 |
+| `WebServerHttpResponse#getBody()` 运行期实现类型 | 返回 Netty `ByteBufOutputStream`，额外提供 `DataOutput` 方法（`writeInt` / `writeUTF` 等）以及 `writtenBytes()` / `buffer()` | 返回轻量 `LightweightByteBufOutputStream`，仅保证 `OutputStream` 的 `write` / `flush` / `close` 契约（`close()` 不释放 buffer，`flush()` 无操作）；方法签名仍为 `OutputStream`，框架及 Jackson 写出路径不受影响。**迁移**：不要强转 `ByteBufOutputStream` 或依赖 `DataOutput` / `writtenBytes()` / `buffer()`；只需要 `OutputStream` 的代码无需修改，需要 Netty 扩展能力时自行管理 `ByteBuf` 输出流 |
+| `NettyServerHttpRequest#getBoundResponse()`、`NettyServerHttpResponse#isHttp10()` | 2.7.8 中为 `protected` 辅助方法，读取内部绑定的响应 / HTTP/1.0 标记（仓内无调用者） | 移除这两个未使用的辅助方法。**迁移**：常规使用无需修改；外部子类若曾直接调用，请改为持有自身的响应引用或依据公开行为接口（如 `isStreaming()` / `markHttp10()`）判断 |
 
 ---
 ## [3.5.9] - 2026-12-24
