@@ -59,8 +59,7 @@ public class HandlerInterceptorWrapper implements HandlerInterceptor {
         // 改用其父类 jakarta.servlet.ServletException —— 两版本都存在，语义一致
         // （把非 Exception 的 Throwable（Error）包成异常以满足 afterCompletion 的入参类型）。
         Exception exception = ex == null ? null
-                : (ex instanceof Exception ? (Exception) ex
-                        : new ServletException("Handler dispatch failed", ex));
+                : (ex instanceof Exception ? (Exception) ex : new ServletException("Handler dispatch failed", ex));
         interceptor.afterCompletion(servletRequest, servletResponse, handler, exception);
     }
 

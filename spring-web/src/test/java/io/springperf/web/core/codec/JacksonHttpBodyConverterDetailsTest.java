@@ -183,8 +183,8 @@ class JacksonHttpBodyConverterDetailsTest {
     @Test
     void write_rebuildsCachedObjectWriterAfterMapperReconfiguration() throws Exception {
         ObjectMapper compactMapper = spy(new ObjectMapper());
-        ObjectMapper indentedMapper = spy(JacksonMappers.defaultMapper().rebuild()
-                .enable(SerializationFeature.INDENT_OUTPUT).build());
+        ObjectMapper indentedMapper = spy(
+                JacksonMappers.defaultMapper().rebuild().enable(SerializationFeature.INDENT_OUTPUT).build());
         AtomicReference<ObjectMapper> currentMapper = new AtomicReference<>(compactMapper);
         JacksonHttpBodyConverter c = new JacksonHttpBodyConverter(compactMapper) {
             @Override
