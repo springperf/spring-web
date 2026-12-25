@@ -6,6 +6,45 @@
 
 > 本日志在 `2.7.x` / `master` / `4.1.x` 三分支同步维护：每个分支都保留全部版本的变更记录，便于跨分支查阅与同步；各节内容保持其所属分支的语境。
 
+## [2.7.9] - 2026-12-25
+> **关于本版本**：将 master 3.5.9 的变更同步到 Spring Boot 2.7 / Spring Framework 5.3 / javax Servlet 4.0 基线；除版本基线与按 2.7.x 边界跳过的能力（Thymeleaf 3.1 交换优化、Servlet 6 请求标识、虚拟线程、AOT/native-image、Spring AI）外，条目与 master 的 3.5.9 对应，并包含 2.7.x 专属修复。
+> ⚠️ **本版含破坏性变更**：异步派发与动态 Filter 的部分公开扩展点有签名/语义调整，视图解析与内容协商行为向 Spring MVC 对齐；升级前请先读 [破坏性变更说明](docs/breaking-changes.md) 的 2.7.9 节。
+
+### 新增
+
+- **派发类型感知的 `WebFilter` 链**：`WebFilter` 新增默认派发开关 `runOnRequestDispatch()` / `runOnForwardDispatch()` / `runOnIncludeDispatch()` / `runOnAsyncResultDispatch()` / `runOnServletAsyncDispatch()`（原生 `WebFilter` 默认只参与 REQUEST；Servlet Filter 适配器按声明参与）；core 新增 `DispatcherType` 枚举；`WebFilterRegistry` 按派发类型执行过滤链：FORWARD / INCLUDE 使用隔离游标的本地链，框架异步结果链使用独立可缓存链、固定末端为 `DispatcherHandler.asyncDispatchBody`。同步请求不再承担异步游标/指标槽开销，异步状态移入 `PerfAsyncWebRequest`
+- **Servlet 动态 Filter 注册与 JSP 文件映射**：`ServletContext.addFilter()` 支持按 `isMatchAfter` 插到链首/链尾、按 Servlet 名称展开 URL 映射，以及按 `REQUEST` / `FORWARD` / `INCLUDE` / `ASYNC` 派发类型分别登记；`ERROR` 派发仍不支持并在登记时显式拒绝，`setAsyncSupported` 仍为全局开关（映射到 `ASYNC` 时告警）。`@WebFilter(dispatcherTypes=...)` 与动态 `addMappingForUrlPatterns` 声明实际生效。`addJspFile()` 现在支持登记把请求转发到固定 JSP 的 `JspFileServlet`（校验 `.jsp` 路径、拒绝覆盖 JSP 自身的 URL 映射、检测相互转发循环；2.7.8 中该 API 仍不支持）。详见[动态注册配置参考](docs/configuration.md#动态注册-servlet--filterservletcontextaddservlet--addfilter)
+- **`forward:` 视图与 `redirect:` URL 模板**：新增 `ForwardView` 与 `ForwardDispatcher` 抽象；引入 `spring-web-servlet` 时 `forward:` 前缀走真实 `RequestDispatcher.forward`（FORWARD filter 链、model 作为 request 属性），`redirect:/orders/{id}` 支持路径变量模板（变量名限制为 URI 模板合法字符，非法写法保持字面量）
+- **Spring MVC 视图桥与内容协商**：新增 `ViewResolver` 兼容接口、`SpringViewResolverAdapter`；`WebMvcConfigurer` 的 `configureViewResolvers` / `configureContentNegotiation` 经 `WebMvcConfigurerBridge` 桥接；`ContentNegotiationConfigurer` 支持 `mediaType(s)` / `ignoreAcceptHeader` / `favorParameter` / `parameterName`；`ViewResolverRegistry` 支持 `registerMediaTypeSuffix` 并按 Accept 生成后缀候选；Thymeleaf 后缀匹配对齐 Spring MVC（已带可识别扩展名的视图名不追加 suffix，内容协商模板按「视图名.扩展名」定位并按最终扩展名决定模板模式）。详见[视图文档](docs/view.md)
+- **Post/Redirect/Get Flash 属性**：新增 `RedirectAttributes` / `RedirectAttributesModelMap`、`FlashMap`、`FlashMapSupport`、`FlashMapInterceptor`、`RedirectAttributesArgumentResolverProvider` 与最小 `RequestContextUtils` 兼容类（仅 `getInputFlashMap` / `getOutputFlashMap` / `saveOutputFlashMap` 三个方法）；`addFlashAttribute` 的值存入 session、在重定向目标消费一次后清除，按目标路径与 query 参数精确匹配并按 session 分片锁保护，默认 3 分钟过期；`spring-web-mvc-support` 自动配置以 `@ConditionalOnMissingBean` 注册相关 Bean
+- **Netty 升级**：Netty 升级到 `4.1.141.Final`，同步 README、benchmark 与兼容性矩阵中的版本引用
+
+### 变更
+
+- **`ViewResolverRegistry` 协商候选生成**：不再复制或整表排序 Accept 列表，按每个注册后缀挑出优先级最高的 Accept（特异性 → 质量值 → 原序）生成候选，避免每次请求的临时列表与排序
+- **嵌套 FORWARD / INCLUDE 与异步派发状态**：嵌套派发的 mapping result、405 预检候选、拦截器列表与 ThreadLocal 上下文统一保存/恢复；异步重放使用派发前快照的 mapping 与拦截器列表，`InterceptorRegistry` 统一交换缓存、前后置回调保持对称
+- **Spring MVC 视图/协商配置开始生效**：此前被忽略的 `configureViewResolvers` / `configureContentNegotiation` 现在会参与视图解析；Thymeleaf 已带可识别扩展名的视图名按原名解析（不再寻找 `home.json.html`），协商模板按 `home.json` 等完整名定位
+- **动态 Filter 与 `@WebFilter` 派发语义**：非 REQUEST 派发不再一律不支持；`isMatchAfter=false` 按规范前置、`true` 追加链尾；同一 filter 在同派发类型下混用两种位置时合并为链首位置并告警；Servlet Filter 适配器在框架异步结果链默认参与，原生 `WebFilter` 默认不参与
+- **异步派发 API 收敛**：`AsyncSupportUtils.WEB_ASYNC_REQUEST_ATTRIBUTE` 改为私有并新增只读查询 `getAsyncWebRequestOrNull(WebServerHttpRequest)`；`DispatcherHandler#asyncDispatch` 改为两参（并发结果从请求绑定的 `PerfAsyncWebRequest` 读取），新增固定链末端 `asyncDispatchBody`
+- **视图后缀解析迁移**：移除 `ViewProperties.withoutSuffix(String, String)`，Thymeleaf 改由 `resolveResourceName` 按 `ContentTypeUtils.hasRecognizedFileExtension` 判断是否补 suffix
+- **URL 拆分统一**：新增 `WebUtils` path/query/fragment 拆分；`Location: /target#sec?x=1` 的 fragment 不参与 flash 匹配与重定向参数，`RedirectView`、`FlashMapSupport`、`jsessionid` 重写共用该工具
+- **性能：无会话 Cookie 时跳过高成本 Cookie 解析**：`PerfHttpServletRequest#getRequestedSessionId()` 先以零分配方式探测原始 Cookie 中是否含会话 Cookie 名，仅在可能命中时回退完整 HTTP Cookie 解码，同时保留 `;jsessionid` URL 重写回退
+- **响应输出流轻量化**：`WebServerHttpResponse#getBody()` 改返回通用 `LightweightByteBufOutputStream`，仅保证 `OutputStream` 契约（`close()` 不释放 buffer、`flush()` 无操作），避免每响应分配字段更多的 Netty `ByteBufOutputStream`；运行期不再保证可强转为 `ByteBufOutputStream`，详见[破坏性变更说明](docs/breaking-changes.md)的 2.7.9 节
+- **Beetl 缓存开启时关闭修改探测**：`spring.beetl.cache=true` 时关闭 `ClasspathResourceLoader.autoCheck`，避免每次渲染都执行 `Resource#isModified` 文件 stat；热改模板需调用 `invalidateCache()` / `ViewResolverRegistry#invalidateViewCaches()`，或设置 `spring.beetl.cache=false`
+- **响应状态字段内部化**：`BaseWebServerHttpResponse` 的 `handled` / `committed` / `streaming` / `streamCompleted` 由 `protected AtomicBoolean` 改为 `protected volatile int/boolean`，新增 `markStreaming()`；外部子类请改用公开访问方法（详见 2.7.9 破坏性变更说明）
+
+### 修复
+
+- **嵌套 forward/include 状态串扰**：内层派发不再覆盖外层 mapping result、405 预检候选、拦截器缓存与 ThreadLocal 上下文，嵌套返回/异常路径对称恢复
+- **Multipart 拒绝路径双重释放**：`MessageToMessageDecoder` 已负责释放解码后的 `HttpContent`，移除 400 与超限拒绝分支的手动 release，避免 `IllegalReferenceCountException` 掩盖原始 400；畸形请求 `offer()` 失败只记录首个失败（不带堆栈），`start()` 重置去重标记以支持连接复用
+- **`StreamEmitter.send()` 与 `complete()` 竞态**：完成标志早读后进入锁的窗口内若另一线程完成流，payload 不再进入 `earlySendDataList` 在终止块后写出；补充锁存交错单测与无 flush 异步 `complete()` E2E
+- **Flash 与重定向 fragment/query 处理**：修复 `/target#sec?x=1` 的 fragment 被当成目标参数导致 flash 无法消费而悬留；`jsessionid` 重写与 redirect URI 模板变量名解析同步修正
+- **Multipart 超限拒绝后的连接复用挂起**：413 响应此前未声明关闭连接，而聚合器已进入丢弃态，keep-alive 连接被客户端复用发送的下一个请求会被静默丢弃直至超时；现在 413 显式带 `Connection: close` 并在写完后关闭连接，避免连接池复用挂起
+- **流式响应待发帧未 flush**：`NettyServerHttpResponse#writePendingContentFrame` 在无需写出待发内容帧且尚未终止时补回 `ctx.flush()`，确保流式写出的已排队数据及时送达
+- **访问日志热路径分配**：`AccessLogWebFilter` 恢复按 token 直接 `StringBuilder.append`，移除每段每请求的 `Context` 与 `Function.apply` 临时对象分配（输出格式不变）
+- **字节码 Invoker 未知 Type 兜底**：`FastInvokerGenerator.box()` 对未知 `Type` sort 抛出 `IllegalStateException`，不再静默生成缺少装箱指令的无效字节码
+- **内部清理**：移除未使用的 protected 辅助方法 `NettyServerHttpRequest#getBoundResponse()` 与 `NettyServerHttpResponse#isHttp10()`（行为不变）
+
 ## [3.5.9] - 2026-12-24
 > ⚠️ **本版含破坏性变更**：异步派发与动态 Filter 的部分公开扩展点有签名/语义调整，视图解析与内容协商行为向 Spring MVC 对齐；升级前请先读 [破坏性变更说明](docs/breaking-changes.md) 的 3.5.9 节。
 
