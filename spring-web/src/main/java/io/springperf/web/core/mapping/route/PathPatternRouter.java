@@ -91,10 +91,9 @@ public class PathPatternRouter implements Router {
         PathPatternParser parser = PathPatternUtils.getParser();
         PathContainer.Options options = parser.getPathOptions();
         boolean caseSensitive = parser.isCaseSensitive();
-        boolean optionalTrailingSeparator = parser.isMatchOptionalTrailingSeparator();
-        if (cache.configInitialized && cache.pathOptions == options
-                && cache.caseSensitive == caseSensitive
-                && cache.optionalTrailingSeparator == optionalTrailingSeparator) {
+        // Spring 7 移除了 PathPatternParser 的尾斜杠可选匹配开关（isMatchOptionalTrailingSeparator），
+        // 该行为已不可在运行期修改；这里只跟踪仍可配置的 pathOptions / caseSensitive。
+        if (cache.configInitialized && cache.pathOptions == options && cache.caseSensitive == caseSensitive) {
             return;
         }
         Arrays.fill(cache.routers, null);
@@ -102,7 +101,6 @@ public class PathPatternRouter implements Router {
         Arrays.fill(cache.values, null);
         cache.pathOptions = options;
         cache.caseSensitive = caseSensitive;
-        cache.optionalTrailingSeparator = optionalTrailingSeparator;
         cache.configInitialized = true;
     }
 
@@ -113,7 +111,6 @@ public class PathPatternRouter implements Router {
         private final Object[] values = new Object[MATCH_CACHE_SLOTS];
         private PathContainer.Options pathOptions;
         private boolean caseSensitive;
-        private boolean optionalTrailingSeparator;
         private boolean configInitialized;
     }
 
