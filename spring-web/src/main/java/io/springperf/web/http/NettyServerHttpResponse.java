@@ -662,10 +662,6 @@ public class NettyServerHttpResponse extends BaseWebServerHttpResponse implement
     /**
      * 解析流式读取使用的线程池：优先业务默认池；缺失时退化为专用兜底池（绝不回退 EventLoop，否则卸载读流失去意义； 也绝不回退 ForkJoin 公共池，见 {@link #FALLBACK_STREAM_POOL}）。
      */
-    /**
-     * 解析流式读取使用的线程池：优先业务默认池；缺失时退化为专用兜底池（绝不回退 EventLoop，否则卸载读流失去意义； 也绝不回退 ForkJoin 公共池，见 {@link #FALLBACK_STREAM_POOL}）。
-     */
-
     private ExecutorService resolveStreamPool() {
         BizPoolRegistry poolRegistry = webContext.getWebComponent(BizPoolRegistry.class);
         ExecutorService pool = poolRegistry != null ? poolRegistry.getDefaultPool() : null;
