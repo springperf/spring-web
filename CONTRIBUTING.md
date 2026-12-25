@@ -224,8 +224,8 @@ Practices for verifying claims and gates before trusting them.
 
 ### Binary Compatibility (japicmp)
 
-- The latest published version is `2.7.7` (the next release is planned as `2.7.8`), so the canonical
-  invocation is `mvn -Pcompat -Dcompat.oldVersion=2.7.7 verify` (profile `compat`, property-activated):
+- The latest published version is `2.7.9`, so the canonical
+  invocation is `mvn -Pcompat -Dcompat.oldVersion=2.7.9 verify` (profile `compat`, property-activated):
   it compares each module's freshly built jar against that released artifact. pom-packaging modules are
   skipped automatically, and three modules have **no baseline at all** on purpose: `spring-web-test`,
   `spring-web-support-test` and `spring-web-benchmark` set `maven.deploy.skip=true`, so nothing was ever
