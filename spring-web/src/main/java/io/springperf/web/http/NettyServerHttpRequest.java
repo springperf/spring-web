@@ -114,11 +114,6 @@ public class NettyServerHttpRequest extends BaseWebServerHttpRequest {
         this.response = response;
     }
 
-    /** 绑定的响应对象（未绑定时为 {@code null}）。 */
-    protected WebServerHttpResponse getBoundResponse() {
-        return response;
-    }
-
     protected MultiValueMap<String, String> parseParameters() {
         QueryStringDecoder queryStringDecoder = new QueryStringDecoder(getUriStrWithQuery());
         Map<String, List<String>> params = queryStringDecoder.parameters();

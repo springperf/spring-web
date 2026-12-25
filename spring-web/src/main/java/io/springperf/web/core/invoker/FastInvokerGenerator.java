@@ -188,6 +188,9 @@ public class FastInvokerGenerator {
             case Type.CHAR:
                 mv.visitMethodInsn(INVOKESTATIC, "java/lang/Character", "valueOf", "(C)Ljava/lang/Character;", false);
                 break;
+            default:
+                // 与 unbox 同样兜底：未知 sort 说明传入的是对象类型，静默跳过会生成无效字节码
+                throw new IllegalStateException("Unsupported primitive: " + type);
         }
     }
 

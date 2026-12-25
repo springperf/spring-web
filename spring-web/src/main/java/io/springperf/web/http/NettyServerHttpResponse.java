@@ -105,10 +105,6 @@ public class NettyServerHttpResponse extends BaseWebServerHttpResponse implement
         this.http10 = true;
     }
 
-    protected boolean isHttp10() {
-        return http10;
-    }
-
     /**
      * 提交前按 {@link ResponseLimitConfig} 收口（仅在 {@code setCommitted()} 成功、即首次提交时调用）：
      * <ol>
