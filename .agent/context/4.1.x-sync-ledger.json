@@ -2,8 +2,8 @@
   "source": "master",
   "target": "4.1.x",
   "base": "69f416409c7ab0f06fa0de2d4857f4f556a48648",
-  "expected_version": "4.1.8",
-  "expected_date": "20261127",
+  "expected_version": "4.1.9",
+  "expected_date": "20261228",
   "commits": {
     "9b35cb864626c933b1e5190fa644a7d92f4f53c6": {
       "target": null,
@@ -974,10 +974,162 @@
       "target": "0b8baddf8bc5562b31aadaadbf147515e240633e",
       "status": "adapted",
       "reason": "服务端配置项按无 Servlet 容器基线改写；文件集合一致"
+    },
+    "f03faacb25f5e8bf4b993f762ed580c0e280be98": {
+      "target": "64ed70f5137096ea057019dd48cd716e4ad76f92",
+      "status": "adapted",
+      "reason": "4.1.8 文档提交 64ed70f5/e3504d29 已等价覆盖 Boot 4.2 支持与 4.1.8 记录；4.1.x 语境在该提交维护"
+    },
+    "a2e78cf2aadcf4b6a976a2f685567c256511e909": {
+      "target": null,
+      "status": "exempt",
+      "reason": "master 3.5.8→3.5.9 版本号与发布日期收尾；4.1.x 独立版本号按自身 4.1.9 发布提交维护"
+    },
+    "5034bee008b85a08e4d836ff4579bcdeebee4120": {
+      "target": null,
+      "status": "exempt",
+      "reason": "master 将 Netty 钉版升到 4.1.141.Final；4.1.x 跟随 Boot 4 BOM（Netty 4.2.15.Final），按适配指南 §4.1 不引入 master 钉版"
+    },
+    "73868c3f685cdc837b1455e58f08825635aa1696": {
+      "target": null,
+      "status": "exempt",
+      "reason": "Netty 4.1.141 文档口径不适用于 4.1.x（跟随 Boot 4 BOM 的 4.2.15.Final）"
+    },
+    "65444fd54ef0a0465b74cfff33d419c68302a9b9": {
+      "target": "caeb4588d946a2619156e0c9ac7c020120ac221f",
+      "status": "adapted",
+      "reason": "4.1.x 上 cherry-pick 与分支 spotbugs 配置上下文合并，patch-id 不同但文件集合一致"
+    },
+    "cb4d09f71c6b94a890c5348eccfbeeccb5e98060": {
+      "target": "9106651aec2a3a8f4ec975a97ddfd8a5e3bf48a9",
+      "status": "exact"
+    },
+    "c40c1f143e12a6fb68bd6903ccf731c80eef6eac": {
+      "target": "ec9ddd209712a506fa45b4b46404e98cf66c2c08",
+      "status": "adapted",
+      "reason": "4.1.x 的 Spring 7 适配见 b02ce092：移除 ListenableFuture 链路，ViewResolverRegistry 使用本地特异性比较器"
+    },
+    "618e82126c400cf4bd968963936386ef4c23fe31": {
+      "target": "e71550529fbde496d3117e6e3ae28ee6bbe7c8b7",
+      "status": "exact"
+    },
+    "b228c60f1bedcdd2a1c96d1f1b4fcb358680a690": {
+      "target": "ebe09e569506be58e1f9f635327680adf473ce6d",
+      "status": "exact"
+    },
+    "174c174d2c2d48ac673c86612f845a713ab0cb5e": {
+      "target": "8a2210e50d6aa4b2bfcb02a6bb02bcbf1966a8fd",
+      "status": "exact"
+    },
+    "c77c35b820f2df27fb278482cf92afee4e076001": {
+      "target": "bd9894aa3b9bba9b6762961f6f79e20942a5dc54",
+      "status": "exact"
+    },
+    "ba2026565367c7e185a8eb7e56ebf1318897d384": {
+      "target": "3f2f97c9dfdca77240f4eb09a2c8201bef7ab412",
+      "status": "exact"
+    },
+    "3efd4143d916f29a92f4805f8a909f0d988697fb": {
+      "target": "ba93e4e1f1429020346722887453522511c75f5a",
+      "status": "adapted",
+      "reason": "跳过 master-only .agent/context/dev-backlog.md；清理/工具/POM 变更按 4.1.x 语境合入"
+    },
+    "6edb867b1880b019d5349282537bde708e15a1e4": {
+      "target": "b915f4cbb4eef224ddef63c4135a594caf29adfb",
+      "status": "exact"
+    },
+    "eb9407a0a41b8046feaa686c7c6c3708c3b4149f": {
+      "target": "58bc711edc4490c5e2814e21a520d8f9594868ee",
+      "status": "exact"
+    },
+    "82997b1bf3a0e023352430fd40f0bb0b42d80681": {
+      "target": "57e1462f893c7e8108ed2c5c3dfe3fda9b7e7f8f",
+      "status": "exact"
+    },
+    "7e49e7eb3d8766951b806199f1032ef75858a182": {
+      "target": "55e9ac75c6b7dedad6333a3acb972c798dd0e5ac",
+      "status": "exact"
+    },
+    "196839415469171d8640df6890656739cc3ff7ba": {
+      "target": "927b3963c267527e20a9eb16b089be3ff9902411",
+      "status": "adapted",
+      "reason": "4.1.x 的 breaking 文档已含 4.1.8/4.1.9 章节，patch-id 不同但文件集合一致"
+    },
+    "71e2a227f8f5b634a70e120258f2eeb4f9bb79b3": {
+      "target": "631ad7371d19376a8b4ee40d2a3518cc7d6857ee",
+      "status": "adapted",
+      "reason": "Spring 7 PathPatternParser 移除尾斜杠开关；适配见 3319fa61"
+    },
+    "2522c22d9523ab3b65e099cae743473e562fe416": {
+      "target": "da7c355db1dc49021e64f22c92241c532d5acd22",
+      "status": "adapted",
+      "reason": "Jackson 3 使用 serializationConfig()/tokenStreamFactory() 校验 writer 缓存并适配测试；Spring 7 无 NestedServletException 改用 ServletException"
+    },
+    "d40d5f5be1f0aa2285bd98b85148d94a25c7d9ef": {
+      "target": "c66be4647100c5a887f96d78378e62eb8db8ff58",
+      "status": "exact"
+    },
+    "168a1ec8688823c3db9f2cb0ca25561518f44696": {
+      "target": "f240def7d2c620b97f6ab0167423d1dc9a672f9c",
+      "status": "exact"
+    },
+    "d79a81b23fb92a123bcb49ea6535c00ab2fea5c6": {
+      "target": "15c4fa42da4344e32f337b5c8a4883cd3dd73c66",
+      "status": "exact"
+    },
+    "421d40256143df70aee6060d75f8faceb5f053b4": {
+      "target": "565741e637beb39f2ad74bcc65b7b60dd97c389b",
+      "status": "exact"
+    },
+    "440f98d9602d301bbf84dcc5a575d46bdf9f9601": {
+      "target": "626c83a0591e28c4aa9a71fbeadcad449444a864",
+      "status": "adapted",
+      "reason": "Spring 7 HttpHeaders 无 keySet()，WebRequestHeaders 改用 headerSet() 收集头名"
+    },
+    "fe003dac8f61e285a0eee09dc77102cb442e324b": {
+      "target": "2dddf449fba4b0fe28ef18c4231bb30dec79b90b",
+      "status": "exact"
+    },
+    "91f6de67ef7e935fca1a0c7799f61dc72736701a": {
+      "target": "60a24fb5991d7d81acac75f0acafc184ac29bb3c",
+      "status": "exact"
+    },
+    "9abf6faefaedaaf7b8ff532fd51b09bd34f0745b": {
+      "target": "e15578289414dff2df1ed1e95f86e58b3427840e",
+      "status": "adapted",
+      "reason": "3.5.9 日期与格式化合入 4.1.x；冲突处保留 Spring 7 适配（ServletException 与 PathPatternParser 缓存字段）"
+    },
+    "a73cb4ce3c3c6877e6ded94e86f381fecf9d85b8": {
+      "target": "b6ed0b70a47aa342d0cf7e365689add1e0b62782",
+      "status": "exact"
+    },
+    "abfb92c66e57ca98da57d1e06ce8626e426aed48": {
+      "target": "796b9a684a6305ff334e583e0d5646facde56b81",
+      "status": "adapted",
+      "reason": "4.1.x 大部分 action 已是新版，cherry-pick 更新剩余旧引用（ci.yml 个别 Job 与 native-image.yml），patch-id 不同但文件集合一致"
+    },
+    "e40f7cffdda6f46b6d0c5ccea9712728cebec8ca": {
+      "target": "cffe6462c0697ef02665798e844a90421b496a2e",
+      "status": "exact"
+    },
+    "279f24e4fd3f66082461e7990f9da6308874b94e": {
+      "target": "5c221783095339ae2d6eefe7ad8d6c818bc8c1c8",
+      "status": "adapted",
+      "reason": "2.7.9 历史记录按日期插入 4.1.x 文档，保留 4.1.9 章节与分支语境"
+    },
+    "64f5e11cac75fd12f901bf3e1f35df0a72dbe11f": {
+      "target": null,
+      "status": "exempt",
+      "reason": "PR #2 merge commit；具体变更由 abfb92c6 → 796b9a68 捕获"
     }
   },
   "exempt": {
-    "files": [],
+    "files": [
+      {
+        "path": ".agent/context/dev-backlog.md",
+        "reason": "master-only 开发待办文档，不属于 4.1.x 适配文档（沿用跳过规则）"
+      }
+    ],
     "prod_methods": [
       {
         "path": "spring-web-test/src/main/java/io/springperf/webtest/CoreFeaturesController.java",
@@ -1085,6 +1237,11 @@
         "path": "spring-web/src/test/java/io/springperf/web/core/retval/resolver/async/AsyncReturnValueResolversTest.java",
         "method": "listenableFutureParam",
         "reason": "ListenableFuture 测试辅助方法，随 Spring 7 删除整条链路一并移除"
+      },
+      {
+        "path": "spring-web-view/src/test/java/io/springperf/web/view/ViewResolverRegistryTest.java",
+        "method": "listenable",
+        "reason": "4.1.x 按适配指南 §5.2 移除 ListenableFuture 链路，删除对应测试桩方法"
       }
     ],
     "markers": [
