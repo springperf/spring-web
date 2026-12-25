@@ -209,8 +209,8 @@ Practices for verifying claims and gates before trusting them.
 
 ### Binary Compatibility (japicmp)
 
-- The latest published version is `3.5.8` (the next release is planned as `3.5.9`), so the canonical
-  invocation is `mvn -Pcompat -Dcompat.oldVersion=3.5.8 verify` (profile `compat`, property-activated):
+- The latest published version is `4.1.8` (the next release is planned as `4.1.9`), so the canonical
+  invocation is `mvn -Pcompat -Dcompat.oldVersion=4.1.8 verify` (profile `compat`, property-activated):
   it compares each module's freshly built jar against that released artifact. pom-packaging modules are
   skipped automatically, and three modules have **no baseline at all** on purpose: `spring-web-test`,
   `spring-web-support-test` and `spring-web-benchmark` set `maven.deploy.skip=true`, so nothing was ever
@@ -225,9 +225,9 @@ Practices for verifying claims and gates before trusting them.
 
   ```bash
   # fetch the released jar through an isolated local repo, so the shadowing copy stays untouched
-  ./mvnw -q dependency:copy -Dartifact=io.github.springperf:spring-web:3.5.7:jar \
+  ./mvnw -q dependency:copy -Dartifact=io.github.springperf:spring-web:4.1.8:jar \
       -Dtransitive=false -DoutputDirectory=_baseline -Dmaven.repo.local=_m2tmp
-  ./mvnw -Pcompat-file -Dcompat.oldJar="$PWD/_baseline/spring-web-3.5.7.jar" verify -DskipTests
+  ./mvnw -Pcompat-file -Dcompat.oldJar="$PWD/_baseline/spring-web-4.1.8.jar" verify -DskipTests
   ```
 
 - **What the `compat` profile actually gates**: the root pom sets

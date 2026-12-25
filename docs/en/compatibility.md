@@ -39,7 +39,7 @@ The lowest supported line across the three branches is **Spring Boot 2.7.x** (va
 | Spring Framework | **5.3.x** | Managed by Spring Boot | |
 | JDK | **8, 11, 17** | 8, 11, 17 verified | Compile target `java.version=8` |
 | Servlet API | **javax.servlet 4.0.1** | 4.0.x | |
-| Netty | **4.1.137.Final** | 4.1.x (manually overridden) | Spring Boot 2.7.x manages a lower version by default |
+| Netty | **4.1.141.Final** | 4.1.x (manually overridden) | Spring Boot 2.7.x manages a lower version by default |
 | Jackson | **2.17.2** | 2.17.x (manually overridden) | Spring Boot 2.7.x manages 2.13.x by default |
 | Lombok | **1.18.24** | 1.18.x | |
 | JMH | **1.37** | 1.37 | Benchmark module only |
@@ -72,7 +72,7 @@ The lowest supported line across the three branches is **Spring Boot 2.7.x** (va
 | Spring Framework | **6.2.x** | 6.1.x ~ 6.2.x | Managed by Spring Boot |
 | JDK | **17** | 17 / 21 / 25 (CI matrix, see [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)) | Compile target `java.version=17`; JDK 21+ supports virtual threads (see below) |
 | Servlet API | **jakarta.servlet 6.0** | 6.0.x | javax.servlet incompatible |
-| Netty | **4.1.137.Final** | 4.1.x | |
+| Netty | **4.1.141.Final** | 4.1.x | |
 | Jackson | **2.18.12** | 2.18.x | |
 | Lombok | **1.18.46** | 1.18.30+ | Higher version needed for JDK 17+ compatibility |
 | JMH | **1.37** | 1.37 | Benchmark module only |
@@ -148,7 +148,7 @@ This branch is **dedicated to Spring Boot 4** and no longer aims for "one codeba
 |-----------|----------|---------|
 | Maven profiles | `spring-boot-3.0` ~ `3.5` | `spring-boot-4.0` / `4.1` / `4.2` (**4.1 by default**) |
 | Jackson | **2.17.2** (`com.fasterxml.jackson.databind`) | **3.1.4** (Boot 4.1) / **3.1.8** (Boot 4.2), `tools.jackson.databind`; annotations still `com.fasterxml.jackson.annotation` |
-| Netty | **4.1.137.Final** | **4.2.15.Final** (Boot 4.1) / **4.2.20.Final** (Boot 4.2), following the Boot BOM; Boot 3.5's baseline is 4.1 |
+| Netty | **4.1.141.Final** | **4.2.15.Final** (Boot 4.1) / **4.2.20.Final** (Boot 4.2), following the Boot BOM; Boot 3.5's baseline is 4.1 |
 | `WebHttpHeaders` | Single implementation, direct `super.*` calls | Single implementation; methods absent from the superclass delegate to the `asMultiValueMap()` view (no MethodHandle version branch) |
 | Container event adaptation | Constructs the SB3 event directly | Constructs the SB4 event directly (`boot.web.server.context.*`; no ASM runtime bridge) |
 | `ResponseStatusException` headers | Reflective bridge over `getResponseHeaders()` / `getHeaders()` | Calls `getHeaders()` directly |

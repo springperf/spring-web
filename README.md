@@ -42,14 +42,14 @@ A high-performance Netty-based web framework, compatible with the Spring MVC pro
 
 ## Introduction
 
-Spring WebPerf is a high-performance web framework built on **Netty 4.1**, designed as a high-performance alternative to Spring MVC. It preserves the familiar Spring programming model (annotation-driven, dependency injection, interceptors, etc.), but resolves routing and handler metadata at startup and invokes controllers via MethodHandle/ASM instead of runtime reflection, delivering higher throughput and lower resource consumption while staying compatible with the Spring ecosystem.
+Spring WebPerf is a high-performance web framework built on **Netty 4**, designed as a high-performance alternative to Spring MVC. It preserves the familiar Spring programming model (annotation-driven, dependency injection, interceptors, etc.), but resolves routing and handler metadata at startup and invokes controllers via MethodHandle/ASM instead of runtime reflection, delivering higher throughput and lower resource consumption while staying compatible with the Spring ecosystem.
 
 ---
 
 ## Key Features
 
 - **High Performance** — Routing and handler metadata are pre-resolved at startup (some argument resolvers and interceptor/filter chains are lazily cached on the first request); controller invocation uses MethodHandle/ASM instead of runtime reflection; O(1) HashMap routing for exact paths; GC-friendly design
-- **Netty-Driven** — Built on Netty 4.1 event-driven I/O; requests execute on the `default` business thread pool by default to protect the EventLoop, with method-level `@RunInPool` to schedule to a custom pool or directly to the EventLoop as needed
+- **Netty-Driven** — Built on Netty 4 event-driven I/O; requests execute on the `default` business thread pool by default to protect the EventLoop, with method-level `@RunInPool` to schedule to a custom pool or directly to the EventLoop as needed
 - **Spring Ecosystem Compatible** — Supports `@RestController`, `@RequestMapping`, `@Validated`, `@ExceptionHandler`, `HandlerInterceptor`, and other Spring annotations and abstractions — most controller code needs no changes; see the [Migration Guide](docs/en/quickstart.md) for the exceptions and the `spring-webmvc` coexistence restriction below
 - **Async Native** — Built-in support for DeferredResult, Callable, SseEmitter, StreamEmitter, Reactive Streams; SSE throughput reaches 12.63x of Spring MVC at 4 threads / 7.72x at 16 threads
 - **Batch Processing** — Disruptor-based request aggregation that transparently merges concurrent requests into batch operations; with a batching window enabled, IO-bound workloads can gain several times the throughput (a 2ms batching window is on by default — tune or disable `batchWindowMillis` per the [batch guide](docs/en/batch.md)). Supports backpressure strategies, wait strategies, and thread pool isolation
@@ -150,12 +150,12 @@ The perf framework delivers **1.45\~12.6x** throughput over Servlet containers, 
 
 | Dimension | WebPerf | Spring MVC (Tomcat) |
 |-----------|-----------|---------------------|
-| Engine | Netty 4.1.137.Final | Spring MVC 6.1.15 + Tomcat 10.1.33 (Undertow 2.3.17.Final) |
+| Engine | Netty 4.2.15.Final | Spring MVC 6.1.15 + Tomcat 10.1.33 (Undertow 2.3.17.Final) |
 | Throughput (json 4t) | **37,508** ops/s | 19,900 ops/s (1.88x) |
 | P50 Latency (bytes 4t) | **0.10ms** | 0.15ms |
 | Steady-state heap (4t) | **24MB** | 26MB |
 
-> **Benchmark snapshot.** The figures above come from a single JMH run (JDK 17 + G1GC, 1GB heap); the comparison containers are version-managed by Spring Boot 3.2.12 (Spring Framework 6.1.15, Tomcat 10.1.33, Undertow 2.3.17.Final). The Netty version listed for WebPerf is the framework's current one (4.1.137.Final), while the four comparison containers were pinned at the time of that run — see the [full benchmark report](docs/en/benchmark.md#framework-versions) for the exact matrix and how to reproduce it.
+> **Benchmark snapshot.** The figures above come from a single JMH run (JDK 17 + G1GC, 1GB heap); the comparison containers are version-managed by Spring Boot 3.2.12 (Spring Framework 6.1.15, Tomcat 10.1.33, Undertow 2.3.17.Final). The Netty version listed for WebPerf is the framework's current one (4.2.15.Final), while the four comparison containers were pinned at the time of that run — see the [full benchmark report](docs/en/benchmark.md#framework-versions) for the exact matrix and how to reproduce it.
 
 | I/O model | Netty non-blocking transport + EventLoop | Servlet blocking I/O + container threads |
 | Thread model | EventLoop direct or `@RunInPool` on-demand | Fixed container thread pool |
@@ -181,7 +181,7 @@ adaptation branches. Minimum supported: **Spring Boot 2.7.x**.
 > The `2.7.x` branch targets **Spring Boot 2.7.x** (validated on 2.7.18). See
 > [Version Compatibility](docs/en/compatibility.md) for the version matrix and supported range.
 
-> The `4.1.x` branch keeps the mainline project version while it is developed; the version is bumped to **4.1.7** when that branch is first released (it has no release yet). Its `spring-boot.version` (Boot 4.1.0) is unrelated to the project version.
+> The `4.1.x` branch has its own project version, independent of the mainline; `4.1.7` and `4.1.8` are already released, and `4.1.9` is the current target release (expected 2026-12-28). Its `spring-boot.version` (Boot 4.1.0 in that branch) is unrelated to the project version.
 >
 > See [Version Compatibility](docs/en/compatibility.md) for version floor notes, branch recommendations, and detailed compatibility information.
 

@@ -36,7 +36,7 @@
 | Spring Framework | **5.3.x** | 随 Spring Boot 管理 |  |
 | JDK | **8、11、17** | 8、11、17 已验证 | 编译目标 `java.version=8` |
 | Servlet API | **javax.servlet 4.0.1** | 4.0.x |  |
-| Netty | **4.1.137.Final** | 4.1.x（当前为手动覆盖版本） | Spring Boot 2.7.x 默认管理更低版本 |
+| Netty | **4.1.141.Final** | 4.1.x（当前为手动覆盖版本） | Spring Boot 2.7.x 默认管理更低版本 |
 | Jackson | **2.17.2** | 2.17.x（当前为手动覆盖版本） | Spring Boot 2.7.x 默认管理 2.13.x |
 | Lombok | **1.18.24** | 1.18.x |  |
 | JMH | **1.37** | 1.37 | 仅 benchmark 模块使用 |
@@ -69,7 +69,7 @@
 | Spring Framework | **6.2.x** | 6.1.x ~ 6.2.x | 随 Spring Boot 管理 |
 | JDK | **17** | 17 / 21 / 25（CI 矩阵，见 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)） | 编译目标 `java.version=17`；JDK 21 起支持虚拟线程（见下） |
 | Servlet API | **jakarta.servlet 6.0** | 6.0.x | javax.servlet 不兼容 |
-| Netty | **4.1.137.Final** | 4.1.x |  |
+| Netty | **4.1.141.Final** | 4.1.x |  |
 | Jackson | **2.18.12** | 2.18.x |  |
 | Lombok | **1.18.46** | 1.18.30+ | JDK 17+ 兼容性要求高版本 |
 | JMH | **1.37** | 1.37 | 仅 benchmark 模块使用 |
@@ -139,7 +139,7 @@
 |------|----------|---------|
 | Maven Profile | `spring-boot-3.0` ~ `3.5` | `spring-boot-4.0` / `4.1` / `4.2`（**默认 4.1**） |
 | Jackson | **2.17.2**（`com.fasterxml.jackson.databind`） | **3.1.4**（Boot 4.1；切 4.2 时为 3.1.8，`tools.jackson.databind`）；注解仍用 `com.fasterxml.jackson.annotation` |
-| Netty | **4.1.137.Final** | **4.2.15.Final**（Boot 4.1）/ **4.2.20.Final**（Boot 4.2），随 Boot BOM；Boot 3.5 的基线才是 4.1 |
+| Netty | **4.1.141.Final** | **4.2.15.Final**（Boot 4.1）/ **4.2.20.Final**（Boot 4.2），随 Boot BOM；Boot 3.5 的基线才是 4.1 |
 | `WebHttpHeaders` | 单实现，`super.*` 直调 | 单实现，父类没有的方法委派 `asMultiValueMap()` 视图（不再有 MethodHandle 版本分支） |
 | 容器事件适配 | 直接构造 SB3 事件 | 直接构造 SB4 事件（`boot.web.server.context.*`，不再有 ASM 运行时桥接） |
 | `ResponseStatusException` header | 反射桥接 `getResponseHeaders()` / `getHeaders()` | 直接调 `getHeaders()` |

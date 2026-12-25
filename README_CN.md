@@ -49,7 +49,7 @@ Spring WebPerf 是一个基于 **Netty** 构建的高性能 Web 框架，定位�
 ## 核心特性
 
 - **高性能** — 启动期固化路由与处理器元数据（部分参数解析器、拦截器/过滤器链在首次请求时懒缓存）；控制器方法调用走 MethodHandle/ASM，避免运行期反射；精确路径 O(1) HashMap 路由；GC 友好设计
-- **Netty 驱动** — 基于 Netty 4.1 事件驱动 I/O，请求默认在 `default` 业务线程池执行以保护 EventLoop，可按方法粒度通过 `@RunInPool` 调度到自定义线程池或直接到 EventLoop
+- **Netty 驱动** — 基于 Netty 4 事件驱动 I/O，请求默认在 `default` 业务线程池执行以保护 EventLoop，可按方法粒度通过 `@RunInPool` 调度到自定义线程池或直接到 EventLoop
 - **Spring 生态兼容** — 支持 `@RestController`、`@RequestMapping`、`@Validated`、`@ExceptionHandler`、`HandlerInterceptor` 等 Spring 注解与抽象，多数控制器代码无需改动；例外与 `spring-webmvc` 二选一限制见[迁移指南](docs/quickstart.md)及下方脚注
 - **异步原生** — 内置 DeferredResult、Callable、SseEmitter、StreamEmitter、Reactive Streams 支持，SSE 吞吐达 Spring MVC 的 12.63x（4 线程）/ 7.72x（16 线程）
 - **批量处理** — 基于 Disruptor 的请求聚合批处理，透明地将并发请求合并为批量操作；开启攒批窗口后，IO 密集场景吞吐可提升数倍（默认开启 2ms 攒批窗口，可按[批处理指南](docs/batch.md)调整或关闭 `batchWindowMillis`）。支持背压策略、等待策略、线程池隔离
@@ -150,12 +150,12 @@ perf 框架吞吐是 Servlet 容器的 **1.45\~12.6x**，p50 延迟 **0.10\~0.11
 
 | 维度 | WebPerf | Spring MVC (Tomcat) |
 |------|-----------|---------------------|
-| 底层引擎 | Netty 4.1.137.Final | Spring MVC 6.1.15 + Tomcat 10.1.33（Undertow 2.3.17.Final） |
+| 底层引擎 | Netty 4.2.15.Final | Spring MVC 6.1.15 + Tomcat 10.1.33（Undertow 2.3.17.Final） |
 | 吞吐量 (json 4t) | **37,508** ops/s | 19,900 ops/s (1.88x) |
 | P50 延迟 (bytes 4t) | **0.10ms** | 0.15ms |
 | 稳态堆占用 (4t) | **24MB** | 26MB |
 
-> **基准快照。** 上表数字来自一次 JMH 运行（JDK 17 + G1GC、1GB 堆）；对比容器的版本由 **Spring Boot 3.2.12** 依赖管理决定（Spring Framework 6.1.15、Tomcat 10.1.33、Undertow 2.3.17.Final）。WebPerf 一列的 Netty 版本是框架**当前**取值（4.1.137.Final），而四个对比容器在测试时点被锁定——完整矩阵与复现方式见[基准报告](docs/benchmark.md#对比框架版本)。
+> **基准快照。** 上表数字来自一次 JMH 运行（JDK 17 + G1GC、1GB 堆）；对比容器的版本由 **Spring Boot 3.2.12** 依赖管理决定（Spring Framework 6.1.15、Tomcat 10.1.33、Undertow 2.3.17.Final）。WebPerf 一列的 Netty 版本是框架**当前**取值（4.2.15.Final），而四个对比容器在测试时点被锁定——完整矩阵与复现方式见[基准报告](docs/benchmark.md#对比框架版本)。
 
 | I/O 模型 | Netty 非阻塞传输 + EventLoop 处理 | Servlet 阻塞 I/O + 容器线程 |
 | 线程模型 | EventLoop 直接处理或 `@RunInPool` 按需切换 | 固定容器线程池 |
@@ -179,7 +179,7 @@ perf 框架吞吐是 Servlet 容器的 **1.45\~12.6x**，p50 延迟 **0.10\~0.11
 
 > `2.7.x` 分支的目标版本与验证基线都是 **Spring Boot 2.7.x**（当前 2.7.18），版本矩阵与支持范围见 [版本兼容性说明](docs/compatibility.md)。
 
-> `4.1.x` 在**开发期沿用主线的项目版本号**；**发布该分支时**再统一提升为 **`4.1.7`**（首个 4.1.x 版本，当前尚无发布版本）。分支内的 `spring-boot.version`（Boot 4.1.0）与项目版本号无关。
+> `4.1.x` 的**项目版本号与主线独立**，已发布 **`4.1.7`**、**`4.1.8`**，当前目标版本 **`4.1.9`**（预计 2026-12-28 发布）；分支内 `spring-boot.version`（默认 **Boot 4.1.0**）与项目版本号无关。
 >
 > 版本下限说明、分支选择建议及详细兼容性信息见 [版本兼容性说明](docs/compatibility.md)。
 

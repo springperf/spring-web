@@ -77,7 +77,7 @@ perf 在 7 个接口 × 3 个并发度（4/8/16 线程）对比中，**全部接
 | OkHttp（JMH 客户端） | **4.12.0** |
 | JMH | **1.37** |
 
-> **版本来源：** perf 使用原生 Netty（见 [配置](../README_CN.md)），其余四档容器版本由 Spring Boot 3.2.12 依赖管理决定（Spring Framework 6.1.15 → Spring MVC / WebFlux、Tomcat 10.1.33、Undertow 2.3.17.Final、Reactor Netty 1.1.24）。表中 Netty 4.1.115.Final / Jackson 2.17.2 / OkHttp 4.12.0 是**本次测试实际使用的版本**（基准快照锚点，见测试日期），**不等于当前 `master` 的 pom 取值**（现为 Netty `4.1.137.Final`）。如需复现，请锁定 `pom.xml` 中的 `spring-boot.version` 与 `netty.version`。
+> **版本来源：** perf 使用原生 Netty（见 [配置](../README_CN.md)），其余四档容器版本由 Spring Boot 3.2.12 依赖管理决定（Spring Framework 6.1.15 → Spring MVC / WebFlux、Tomcat 10.1.33、Undertow 2.3.17.Final、Reactor Netty 1.1.24）。表中 Netty 4.1.115.Final / Jackson 2.17.2 / OkHttp 4.12.0 是**本次测试实际使用的版本**（基准快照锚点，见测试日期），**不等于当前 `master` 的 pom 取值**（现为 Netty `4.1.141.Final`）。如需复现，请锁定 `pom.xml` 中的 `spring-boot.version` 与 `netty.version`。
 
 ## 测试接口
 
