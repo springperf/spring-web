@@ -23,7 +23,7 @@ jobs:
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: ${{ matrix.java }}
-          distribution: temurin
+          distribution: corretto
           cache: maven
 
       - name: Build and test (push to any branch, or any PR)
@@ -105,7 +105,7 @@ jobs:
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: 8
-          distribution: temurin
+          distribution: corretto
           cache: maven
 
       - name: Test spring-web on Spring Boot ${{ matrix.boot }}
@@ -138,7 +138,7 @@ jobs:
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: 17
-          distribution: temurin
+          distribution: corretto
           cache: maven
 
       - name: ByteBuf leak check (paranoid)
@@ -194,7 +194,7 @@ jobs:
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: 8
-          distribution: temurin
+          distribution: corretto
           cache: maven
 
       - name: Install the reactor for the javadoc run
@@ -212,7 +212,7 @@ jobs:
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: 17
-          distribution: temurin
+          distribution: corretto
           # 不重复配置 cache：上一步 JDK 8 的 setup-java 已为同一 job 建立 Maven 缓存。
 
       - name: "Javadoc (annotation package: missing tags are errors)"
