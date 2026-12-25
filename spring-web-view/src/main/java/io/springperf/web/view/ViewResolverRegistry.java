@@ -8,7 +8,6 @@ import io.springperf.web.core.mapping.MappingRegistry;
 import io.springperf.web.core.mapping.PathMappingContext;
 import io.springperf.web.http.WebServerHttpRequest;
 import io.springperf.web.http.WebServerHttpResponse;
-import io.springperf.web.core.retval.resolver.async.ListenableFutureAdapter;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.ResolvableType;
 import org.springframework.core.annotation.AnnotatedElementUtils;
@@ -189,11 +188,18 @@ public class ViewResolverRegistry extends WebComponentContainer {
 
     /** Accept 优先级：特异性高者优先，其次质量值高者，最后按 Accept 原序。 */
     private static int compareAccept(MediaType a, int indexA, MediaType b, int indexB) {
-        // SPECIFICITY_COMPARATOR 的语义是 compare(更具体, 较笼统) < 0，
-        // 与 compareAccept 的「< 0 表示 a 更优先」一致，必须按 (a, b) 传参；写成 (b, a) 会让更具体的反而排后面。
-        int bySpecificity = MediaType.SPECIFICITY_COMPARATOR.compare(a, b);
-        if (bySpecificity != 0) {
-            return bySpecificity;
+        // 4.1.x（Spring 7）移除了 MediaType.SPECIFICITY_COMPARATOR；本地 MediaTypeUtils 比较器带类型字母序兜底，
+        // 直接用会让同特异性的 application/json 永远排在同质量的 application/xml 前面，破坏「特异性 → 质量值 → 原序」。
+        // 这里只按 Spring 6 SpecificityComparator 的语义比较参数数量与通配符，同特异性交还给质量值/原序。
+        int byParameters = Integer.compare(b.getParameters().size(), a.getParameters().size());
+        if (byParameters != 0) {
+            return byParameters;
+        }
+        if (a.isWildcardType() != b.isWildcardType()) {
+            return a.isWildcardType() ? 1 : -1;
+        }
+        if (a.isWildcardSubtype() != b.isWildcardSubtype()) {
+            return a.isWildcardSubtype() ? 1 : -1;
         }
         int byQuality = Double.compare(b.getQualityValue(), a.getQualityValue());
         if (byQuality != 0) {
@@ -278,8 +284,7 @@ public class ViewResolverRegistry extends WebComponentContainer {
         }
         boolean asyncWrapper = DeferredResult.class.isAssignableFrom(returnType)
                 || Callable.class.isAssignableFrom(returnType) || CompletionStage.class.isAssignableFrom(returnType)
-                || WebAsyncTask.class.isAssignableFrom(returnType)
-                || ListenableFutureAdapter.isAssignableFrom(returnType);
+                || WebAsyncTask.class.isAssignableFrom(returnType);
         if (!asyncWrapper) {
             return false;
         }

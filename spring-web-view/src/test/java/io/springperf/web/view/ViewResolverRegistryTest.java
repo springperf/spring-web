@@ -13,7 +13,6 @@ import org.mockito.InOrder;
 import org.springframework.context.ApplicationContext;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
-import org.springframework.util.concurrent.ListenableFuture;
 import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.context.request.async.DeferredResult;
 import org.springframework.web.context.request.async.WebAsyncTask;
@@ -521,10 +520,6 @@ class ViewResolverRegistryTest {
                 return null;
             }
 
-            public ListenableFuture<String> listenable() {
-                return null;
-            }
-
             public DeferredResult<Integer> deferredNonString() {
                 return null;
             }
@@ -544,7 +539,6 @@ class ViewResolverRegistryTest {
         assertTrue(ViewResolverRegistry.isViewNameMethod(Controller.class.getMethod("stage")));
         assertTrue(ViewResolverRegistry.isViewNameMethod(Controller.class.getMethod("future")));
         assertTrue(ViewResolverRegistry.isViewNameMethod(Controller.class.getMethod("asyncTask")));
-        assertTrue(ViewResolverRegistry.isViewNameMethod(Controller.class.getMethod("listenable")));
 
         assertFalse(ViewResolverRegistry.isViewNameMethod(Controller.class.getMethod("deferredNonString")),
                 "异步内层泛型不是 String 时不得当作视图方法");
