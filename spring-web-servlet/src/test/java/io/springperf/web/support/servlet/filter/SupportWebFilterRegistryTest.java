@@ -253,8 +253,8 @@ class SupportWebFilterRegistryTest {
     }
 
     @Test
-    void toCoreType_coversEveryJakartaConstant() {
-        // 两套枚举靠常量名映射（core 不依赖 jakarta）：任一常量改名都会在这里立刻暴露
+    void toCoreType_coversEveryJavaxConstant() {
+        // 两套枚举靠常量名映射（core 不依赖 javax.servlet-api）：任一常量改名都会在这里立刻暴露
         for (javax.servlet.DispatcherType type : javax.servlet.DispatcherType.values()) {
             assertEquals(type.name(), SupportWebFilterRegistry.toCoreType(type).name());
         }

@@ -396,6 +396,8 @@ public class NettyServerHttpResponse extends BaseWebServerHttpResponse implement
             if (!keepAlive) {
                 last.addListener(ChannelFutureListener.CLOSE);
             }
+        } else {
+            ctx.flush();
         }
     }
 

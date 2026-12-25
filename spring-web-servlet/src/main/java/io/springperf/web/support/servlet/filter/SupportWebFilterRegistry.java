@@ -78,7 +78,7 @@ public class SupportWebFilterRegistry extends WebFilterRegistry {
             FilterWrapper initWrapper = new FilterWrapper(dynamic.getFilter(), dynamic.getName(),
                     dynamic.getInitParameters());
             // 动态 filter 的 init-param 只有走 init 才能生效（bean filter 的 init 由框架另行处理）。
-            // init 只做一次：底层 jakarta Filter 实例是同一个，重复 init 会触发它内部的初始化副作用。
+            // init 只做一次：底层 javax.servlet.Filter 实例是同一个，重复 init 会触发它内部的初始化副作用。
             initWrapper.initWithWebContext(getWebContext());
             // 框架异步结果链专用视图的 pattern 取所有派发类型映射的并集：
             // 不依赖 types 的遍历顺序，且 REQUEST-only / ASYNC 声明都按各自路径参与结果写回。
@@ -134,7 +134,7 @@ public class SupportWebFilterRegistry extends WebFilterRegistry {
                             dynamic.getName(), servletType);
                 }
                 // 每个派发类型一个视图：类型开关落在 WebFilter 上（不再是 registration 状态），
-                // 视图共享底层 jakarta Filter 实例，但各自声明自己的派发类型与路径模式。
+                // 视图共享底层 javax.servlet.Filter 实例，但各自声明自己的派发类型与路径模式。
                 FilterWrapper view = new FilterWrapper(dynamic.getFilter(), dynamic.getName(),
                         dynamic.getInitParameters());
                 view.setDispatcherTypes(Collections.singleton(toCoreType(servletType)));
@@ -222,10 +222,10 @@ public class SupportWebFilterRegistry extends WebFilterRegistry {
     }
 
     /**
-     * {@code javax.servlet.DispatcherType} → 框架 {@code DispatcherType}：core 模块不依赖 jakarta，两套枚举靠常量名一一对应。
+     * {@code javax.servlet.DispatcherType} → 框架 {@code DispatcherType}：core 模块不依赖 javax.servlet-api，两套枚举靠常量名一一对应。
      * <p>
      * 用 {@code valueOf(name())} 而不是 switch 是为了让两侧新增常量时立刻在运行期显形（switch 漏写只会静默走 default）， 映射表完整性由
-     * {@code SupportWebFilterRegistryTest#toCoreType_coversEveryJakartaConstant} 兜住。
+     * {@code SupportWebFilterRegistryTest#toCoreType_coversEveryJavaxConstant} 兜住。
      * </p>
      */
     static DispatcherType toCoreType(javax.servlet.DispatcherType type) {
