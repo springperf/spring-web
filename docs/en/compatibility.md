@@ -18,8 +18,8 @@ adaptation branches (2.7.x / 4.1.x).
 Sync direction is always `master → 4.1.x` / `master → 2.7.x`; version adaptation code lives only
 in the downstream branches.
 
-The `4.1.x` branch has its own project version, independent of the mainline; its first release **`4.1.7`** is
-already out. Its `spring-boot.version` (Boot 4.1.0) is unrelated to the project version.
+The `4.1.x` branch has its own project version, independent of the mainline; **`4.1.7`** and **`4.1.8`** are
+already out. Its `spring-boot.version` (Boot 4.1.4) is unrelated to the project version.
 
 ---
 
@@ -126,13 +126,13 @@ The cross-version risk lives in the starter auto-configuration layer, so the ver
 
 | Dependency | Current | Verified Range | Notes |
 |-----------|---------|----------------|-------|
-| Spring Boot | **4.1.0** | 4.0.x ~ 4.2.x | **4.1 is the default — no `-P` needed**; `-Pspring-boot-4.0` / `-Pspring-boot-4.2` switch to 4.0 / 4.2 (4.2 is optional compatibility; the default baseline is unchanged) |
-| Spring Framework | **7.0.x** | 7.0.x ~ 7.1.x (Boot 4.2 uses 7.1.0) | Managed by Spring Boot |
+| Spring Boot | **4.1.4** | 4.0.x ~ 4.2.x | **4.1 is the default — no `-P` needed**; `-Pspring-boot-4.0` / `-Pspring-boot-4.2` switch to 4.0 / 4.2 (4.2 is optional compatibility; the default baseline is unchanged) |
+| Spring Framework | **7.0.x** | 7.0.x ~ 7.1.x (Boot 4.2 uses 7.1.1) | Managed by Spring Boot |
 | JDK | **17** | 17 / 21 / 25 (CI matrix) | Compile target `java.version=17` |
 | Servlet API | **jakarta.servlet 6.0** | 6.0.x | Same as master |
-| Netty | **4.2.15.Final** | Managed by the Boot 4 BOM | Boot 4's baseline is 4.2; **do not pin it here**, or it will clash with the 4.2 pulled in via reactor-netty |
-| Jackson | **3.1.4** (`tools.jackson`) + annotations 2.21 | Managed by the Boot 4 BOM | **Not the same lineage as master's Jackson 2** — see below |
-| Lombok | **1.18.46** | 1.18.30+ | |
+| Netty | **4.2.22.Final** | Managed by the Boot 4 BOM | Boot 4's baseline is 4.2; **do not pin it here**, or it will clash with the 4.2 pulled in via reactor-netty |
+| Jackson | **3.1.9** (`tools.jackson`) + annotations 2.21 | Managed by the Boot 4 BOM | **Not the same lineage as master's Jackson 2** — see below |
+| Lombok | **1.18.48** | 1.18.30+ | |
 | JMH | **1.37** | 1.37 | Benchmark module only |
 
 > Compatibility is verified by the `spring-boot-versions` matrix in `ci.yml` (4.0 / 4.1 / 4.2) running
@@ -147,8 +147,8 @@ This branch is **dedicated to Spring Boot 4** and no longer aims for "one codeba
 | Dimension | `master` | `4.1.x` |
 |-----------|----------|---------|
 | Maven profiles | `spring-boot-3.0` ~ `3.5` | `spring-boot-4.0` / `4.1` / `4.2` (**4.1 by default**) |
-| Jackson | **2.17.2** (`com.fasterxml.jackson.databind`) | **3.1.4** (Boot 4.1) / **3.1.8** (Boot 4.2), `tools.jackson.databind`; annotations still `com.fasterxml.jackson.annotation` |
-| Netty | **4.1.141.Final** | **4.2.15.Final** (Boot 4.1) / **4.2.20.Final** (Boot 4.2), following the Boot BOM; Boot 3.5's baseline is 4.1 |
+| Jackson | **2.17.2** (`com.fasterxml.jackson.databind`) | **3.1.9** (Boot 4.1 / also 3.1.9 on 4.2), `tools.jackson.databind`; annotations still `com.fasterxml.jackson.annotation` |
+| Netty | **4.1.141.Final** | **4.2.22.Final** (Boot 4.1 / also 4.2.22 on 4.2), following the Boot BOM; Boot 3.5's baseline is 4.1 |
 | `WebHttpHeaders` | Single implementation, direct `super.*` calls | Single implementation; methods absent from the superclass delegate to the `asMultiValueMap()` view (no MethodHandle version branch) |
 | Container event adaptation | Constructs the SB3 event directly | Constructs the SB4 event directly (`boot.web.server.context.*`; no ASM runtime bridge) |
 | `ResponseStatusException` headers | Reflective bridge over `getResponseHeaders()` / `getHeaders()` | Calls `getHeaders()` directly |

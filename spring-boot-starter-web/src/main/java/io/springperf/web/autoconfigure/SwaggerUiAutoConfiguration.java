@@ -3,6 +3,7 @@ package io.springperf.web.autoconfigure;
 import io.springperf.web.autoconfigure.openapi.OpenApiDocController;
 import io.springperf.web.core.resource.ResourceHandlerRegistration;
 import org.springdoc.core.customizers.OpenApiCustomizer;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigureAfter;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
@@ -43,7 +44,8 @@ public class SwaggerUiAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public OpenApiDocController openApiDocController(OpenApiCustomizer openApiCustomiser,
+    public OpenApiDocController openApiDocController(
+            @Qualifier("springWebOpenApiCustomizer") OpenApiCustomizer openApiCustomiser,
             OpenApiProperties openApiProperties) {
         return new OpenApiDocController(openApiCustomiser, openApiProperties);
     }

@@ -7,6 +7,7 @@ import io.swagger.v3.oas.models.PathItem;
 import org.junit.jupiter.api.Test;
 import org.springdoc.core.customizers.OpenApiCustomizer;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 
 import java.util.Map;
 
@@ -22,6 +23,7 @@ class OpenApiE2eTest extends BaseE2ETest {
     private static final String API_PREFIX = "/api";
 
     @Autowired(required = false)
+    @Qualifier("springWebOpenApiCustomizer")
     private OpenApiCustomizer openApiCustomizer;
 
     private OpenAPI buildApi() {

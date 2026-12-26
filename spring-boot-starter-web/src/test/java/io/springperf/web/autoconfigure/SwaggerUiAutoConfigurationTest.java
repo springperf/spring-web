@@ -42,6 +42,6 @@ class SwaggerUiAutoConfigurationTest {
     @Test
     void swaggerUiResourceHandler_usesDefaultVersion() {
         ResourceHandlerRegistration reg = config.swaggerUiResourceHandler(new SwaggerUiProperties());
-        assertEquals("classpath:/META-INF/resources/webjars/swagger-ui/5.2.0", reg.getLocationValues().get(0));
+        assertEquals("classpath:/META-INF/resources/webjars/swagger-ui/5.36.0", reg.getLocationValues().get(0));
     }
 }

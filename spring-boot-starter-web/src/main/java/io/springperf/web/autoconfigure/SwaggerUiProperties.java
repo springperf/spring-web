@@ -12,7 +12,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public class SwaggerUiProperties {
 
     /** 必须与根 pom.xml 的 {@code swagger-ui.version} 一致；由 SwaggerUiPropertiesTest 锁定。 */
-    public static final String DEFAULT_WEBJAR_VERSION = "5.2.0";
+    public static final String DEFAULT_WEBJAR_VERSION = "5.36.0";
 
     /** Whether Swagger UI static resources are served. */
     private boolean enabled = true;

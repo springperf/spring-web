@@ -7,7 +7,7 @@
 > 本日志在 `2.7.x` / `master` / `4.1.x` 三分支同步维护：每个分支都保留全部版本的变更记录，便于跨分支查阅与同步；各节内容保持其所属分支的语境。
 
 ## [4.1.9] - 2026-12-28
-> **关于本版本**：将 master 3.5.9 的变更同步到 Spring Boot 4.1 / Spring Framework 7 / Jackson 3 基线；除版本基线、Jackson 3 适配、无 Servlet 容器约束与 Netty 跟随 Boot 4 BOM 外，条目与 master 的 3.5.9 对应。
+> **关于本版本**：将 master 3.5.9 的变更同步到 Spring Boot 4.1 / Spring Framework 7 / Jackson 3 基线；除版本基线、Jackson 3 适配、无 Servlet 容器约束与 Netty 跟随 Boot 4 BOM 外，条目与 master 的 3.5.9 对应。本版同时将 4.1.x 依赖基线升级到 Boot 4.1.4 并对齐生态版本（见「变更」）。
 > ⚠️ **本版含破坏性变更**：异步派发与动态 Filter 的部分公开扩展点有签名/语义调整，视图解析与内容协商行为向 Spring MVC 对齐；升级前请先读 [破坏性变更说明](docs/breaking-changes.md) 的 4.1.9 节。
 
 ### 新增
@@ -27,6 +27,7 @@
 - **URL 拆分统一**：新增 `WebUtils` path/query/fragment 拆分；`Location: /target#sec?x=1` 的 fragment 不参与 flash 匹配与重定向参数，`RedirectView`、`FlashMapSupport`、`jsessionid` 重写共用该工具
 - **性能：无会话 Cookie 时跳过高成本 Cookie 解析**：`PerfHttpServletRequest#getRequestedSessionId()` 先以零分配方式探测原始 Cookie 中是否含会话 Cookie 名，仅在可能命中时回退完整 HTTP Cookie 解码，同时保留 `;jsessionid` URL 重写回退
 - **响应输出流轻量化**：`WebServerHttpResponse#getBody()` 改返回通用 `LightweightByteBufOutputStream`，仅保证 `OutputStream` 契约（`close()` 不释放 buffer、`flush()` 无操作），避免每响应分配字段更多的 Netty `ByteBufOutputStream`；运行期不再保证可强转为 `ByteBufOutputStream`，详见[破坏性变更说明](docs/breaking-changes.md)的 4.1.9 节
+- **依赖基线升级**：Boot 默认基线 `4.1.0` → **`4.1.4`**（`spring-boot-4.0` 4.0.7 → 4.0.11、`spring-boot-4.2` 4.2.0 → 4.2.1；Jackson2/3 对齐 2.21.9 / 3.1.9，Netty 4.2.22.Final，JUnit 6.0.3）；移除根 pom 对 Mockito / ByteBuddy / AssertJ / SnakeYAML 的显式覆盖，交回 Boot BOM（实际 5.23.0 / 1.18.17 / 3.27.7 / 2.6；Lombok 1.18.48 仅保留给 annotationProcessorPaths）。SpringDoc `2.3.0` → **3.1.1**（`SwaggerUiAutoConfiguration` 显式限定 `springWebOpenApiCustomizer`，避开 SpringDoc 3 新增的 `globalOpenApiCustomizer`）、Swagger UI webjar `5.2.0` → **5.36.0**、Spring Boot Admin Client `3.2.0` → **4.1.6**、Spring AI `2.0.1` → **2.0.4**、Disruptor `3.4.4` → **4.0.0**、OkHttp `4.12.0` → **5.5.1**（Maven 下改依赖 `okhttp-jvm`）、ArchUnit `archunit-junit5 1.3.0` → `archunit-junit6 1.5.1`、Fastjson2 `2.0.67`、Hutool `5.8.48`、Beetl `3.21.3.RELEASE`；mutation profile 升级 PITest `1.16.1` → **1.31.1**、`pitest-junit5-plugin 1.2.3`，`junit-platform-launcher` 对齐 `6.0.3`；示例 openapi 的 `swagger-annotations` 改为 `swagger-annotations-jakarta 2.2.55`
 
 - **4.1.x 平台适配**：Spring 7 移除的 `ListenableFuture` 返回链路、`MediaType.SPECIFICITY_COMPARATOR`、`PathPatternParser#isMatchOptionalTrailingSeparator` 与 `NestedServletException` 均以本分支专用写法等价实现；Jackson 3 下响应 writer 缓存按 mapper / `serializationConfig()` / `tokenStreamFactory()` 身份校验，更换 mapper 后自动重建。
 

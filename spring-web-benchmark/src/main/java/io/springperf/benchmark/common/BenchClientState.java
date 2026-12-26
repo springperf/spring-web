@@ -117,12 +117,8 @@ public class BenchClientState {
      */
     public byte[] executeAndConsume(Request request) throws Exception {
         try (Response response = client.newCall(request).execute()) {
-            // Response.body() 声明为 @Nullable（空响应体时为 null）
-            okhttp3.ResponseBody responseBody = response.body();
-            if (responseBody == null) {
-                throw new RuntimeException("Empty response body for " + request.url());
-            }
-            byte[] body = responseBody.bytes();
+            // OkHttp 5 起 Response.body() 非空（空响应体返回空对象），无需判空
+            byte[] body = response.body().bytes();
             if (!response.isSuccessful()) {
                 throw new RuntimeException("Unexpected response: " + response.code() + " " + body.length + "bytes");
             }
@@ -140,9 +136,6 @@ public class BenchClientState {
                 throw new RuntimeException("Unexpected SSE response: " + response.code());
             }
             ResponseBody body = response.body();
-            if (body == null) {
-                throw new RuntimeException("SSE response body is null");
-            }
             byte[] bodyBytes = body.bytes();
             int total = bodyBytes.length;
             if (total < 10000) {

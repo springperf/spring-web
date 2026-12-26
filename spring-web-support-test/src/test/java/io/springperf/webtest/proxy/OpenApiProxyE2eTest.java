@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springdoc.core.customizers.OpenApiCustomizer;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 
 import java.util.Map;
@@ -38,6 +39,7 @@ public class OpenApiProxyE2eTest {
     private static final String API_PREFIX = "/api";
 
     @Autowired(required = false)
+    @Qualifier("springWebOpenApiCustomizer")
     private OpenApiCustomizer openApiCustomizer;
 
     private OpenAPI buildApi() {

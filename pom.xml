@@ -50,7 +50,7 @@
 
     <properties>
         <!-- Spring Boot 版本：本分支（4.1.x）专用 4.1.x，不再兼容 3.5.x -->
-        <spring-boot.version>4.1.0</spring-boot.version>
+        <spring-boot.version>4.1.4</spring-boot.version>
 
         <java.version>17</java.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
@@ -60,25 +60,29 @@
         <gpg.passphrase>${env.GPG_PASSPHRASE}</gpg.passphrase>
 
         <!-- 第三方依赖版本统一管理 -->
-        <fastjson2.version>2.0.60</fastjson2.version>
-        <okhttp.version>4.12.0</okhttp.version>
-        <hutool.version>5.8.23</hutool.version>
+        <fastjson2.version>2.0.67</fastjson2.version>
+        <!-- OkHttp 5.x 在 Maven 下真实类在 okhttp-jvm（根 artifact okhttp 5.x 只有 KMP 元数据）。
+             依赖声明统一用 okhttp-jvm，日志拦截器/SSE 仍用原 artifact（它们已指向 okhttp-jvm）。 -->
+        <okhttp.version>5.5.1</okhttp.version>
+        <hutool.version>5.8.48</hutool.version>
         <jmh.version>1.37</jmh.version>
-        <springdoc.version>2.3.0</springdoc.version>
-        <!-- Swagger UI 静态资源版本。必须与 SwaggerUiProperties.webjarVersion 一致：
+        <springdoc.version>3.1.1</springdoc.version>
+        <!-- Swagger UI 静态资源版本。必须与 SwaggerUiProperties.DEFAULT_WEBJAR_VERSION 一致：
              前者决定实际打包进示例的 webjar，后者决定自动装配时拼出的资源路径。 -->
-        <swagger-ui.version>5.2.0</swagger-ui.version>
-        <disruptor.version>3.4.4</disruptor.version>
+        <swagger-ui.version>5.36.0</swagger-ui.version>
+        <beetl.version>3.21.3.RELEASE</beetl.version>
+        <disruptor.version>4.0.0</disruptor.version>
         <!-- Spring AI：2.x 起与 Spring Boot 4 / Spring Framework 7 对齐（1.x 针对 Boot 3，
-             其 OpenAiApi 调用已被 Spring 7 移除的 HttpHeaders.addAll(MultiValueMap)）。 -->
-        <spring-ai.version>2.0.1</spring-ai.version>
+             其 OpenAiApi 调用已被 Spring 7 移除的 HttpHeaders.addAll(MultiValueMap)）。
+             2.0.x 为对齐 Boot 4.1 的兼容线。 -->
+        <spring-ai.version>2.0.4</spring-ai.version>
+        <!-- Spring Boot Admin Client：4.1 线对齐 Boot 4.1（4.2 线为 4.2.0）。 -->
+        <spring-boot-admin.version>4.1.6</spring-boot-admin.version>
 
-        <!-- 以下属性从 spring-boot-starter-parent 继承，因移除 parent 改为显式定义 -->
-        <lombok.version>1.18.46</lombok.version>
-        <mockito.version>5.19.0</mockito.version>
-        <byte-buddy.version>1.18.11</byte-buddy.version>
-        <assertj.version>3.24.2</assertj.version>
-        <snakeyaml.version>2.2</snakeyaml.version>
+        <!-- Lombok 仅用于 compiler 插件的 annotationProcessorPaths（处理器路径不受 BOM 管理）；
+             其余 Mockito / ByteBuddy / AssertJ / SnakeYAML 等一律由已 import 的 Boot BOM 决定，
+             不再在根 pom 显式覆盖（覆盖会把 BOM 的新版本压回旧值）。 -->
+        <lombok.version>1.18.48</lombok.version>
 
         <!-- Maven 插件版本 -->
         <maven-compiler-plugin.version>3.14.0</maven-compiler-plugin.version>
@@ -177,12 +181,7 @@
                 <version>${project.version}</version>
             </dependency>
 
-            <!-- 第三方依赖（覆盖 BOM 版本） -->
-            <dependency>
-                <groupId>org.projectlombok</groupId>
-                <artifactId>lombok</artifactId>
-                <version>${lombok.version}</version>
-            </dependency>
+            <!-- 第三方依赖（不受 Boot BOM 管理，版本在本文件统一管理） -->
             <dependency>
                 <groupId>com.alibaba.fastjson2</groupId>
                 <artifactId>fastjson2</artifactId>
@@ -191,21 +190,27 @@
             <dependency>
                 <groupId>de.codecentric</groupId>
                 <artifactId>spring-boot-admin-client</artifactId>
-                <version>3.2.0</version>
+                <version>${spring-boot-admin.version}</version>
             </dependency>
             <dependency>
                 <groupId>cn.hutool</groupId>
                 <artifactId>hutool-all</artifactId>
                 <version>${hutool.version}</version>
             </dependency>
+            <!-- OkHttp 5.x：Maven 消费真实类走 okhttp-jvm；logging-interceptor / okhttp-sse 保留原 artifactId -->
             <dependency>
                 <groupId>com.squareup.okhttp3</groupId>
-                <artifactId>okhttp</artifactId>
+                <artifactId>okhttp-jvm</artifactId>
                 <version>${okhttp.version}</version>
             </dependency>
             <dependency>
                 <groupId>com.squareup.okhttp3</groupId>
                 <artifactId>logging-interceptor</artifactId>
+                <version>${okhttp.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.squareup.okhttp3</groupId>
+                <artifactId>okhttp-sse</artifactId>
                 <version>${okhttp.version}</version>
             </dependency>
 
@@ -236,33 +241,7 @@
             </dependency>
 
             <!-- jakarta.servlet-api 由 Spring Boot BOM 管理版本，此处不显式声明 -->
-
-            <!-- 测试依赖：Mockito / ByteBuddy / AssertJ 显式覆盖 BOM 版本；JUnit 模块直接使用 Boot BOM 版本 -->
-            <dependency>
-                <groupId>org.mockito</groupId>
-                <artifactId>mockito-core</artifactId>
-                <version>${mockito.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>org.mockito</groupId>
-                <artifactId>mockito-junit-jupiter</artifactId>
-                <version>${mockito.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>net.bytebuddy</groupId>
-                <artifactId>byte-buddy</artifactId>
-                <version>${byte-buddy.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>net.bytebuddy</groupId>
-                <artifactId>byte-buddy-agent</artifactId>
-                <version>${byte-buddy.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>org.assertj</groupId>
-                <artifactId>assertj-core</artifactId>
-                <version>${assertj.version}</version>
-            </dependency>
+            <!-- Mockito / ByteBuddy / AssertJ / SnakeYAML / Lombok 依赖同样由 Boot BOM 决定，此处不覆盖 -->
         </dependencies>
     </dependencyManagement>
 
@@ -799,12 +778,12 @@
         <profile>
             <id>spring-boot-4.0</id>
             <properties>
-                <spring-boot.version>4.0.7</spring-boot.version>
+                <spring-boot.version>4.0.11</spring-boot.version>
                 <!-- SB4 生态：Jackson 3（tools.jackson）依赖 Jackson 2 注解兼容层 2.21。
-                     本框架的 Jackson 2 组件需对齐 SB4 BOM 的 jackson-2-bom 2.21.4
-                     （annotations=2.21、core/databind=2.21.4），避免覆盖回旧版导致
+                     本框架的 Jackson 2 组件需对齐 SB4 BOM 的 jackson-2-bom 2.21.9
+                     （annotations=2.21、core/databind=2.21.9），避免覆盖回旧版导致
                      Jackson 3 databind 初始化失败（缺 JsonSerializeAs）。 -->
-                <jackson.version>2.21.4</jackson.version>
+                <jackson.version>2.21.9</jackson.version>
                 <jackson-annotations.version>2.21</jackson-annotations.version>
             </properties>
         </profile>
@@ -813,8 +792,8 @@
         <profile>
             <id>spring-boot-4.1</id>
             <properties>
-                <spring-boot.version>4.1.0</spring-boot.version>
-                <jackson.version>2.21.4</jackson.version>
+                <spring-boot.version>4.1.4</spring-boot.version>
+                <jackson.version>2.21.9</jackson.version>
                 <jackson-annotations.version>2.21</jackson-annotations.version>
             </properties>
         </profile>
@@ -823,11 +802,11 @@
         <profile>
             <id>spring-boot-4.2</id>
             <properties>
-                <spring-boot.version>4.2.0</spring-boot.version>
-                <!-- 对齐 Boot 4.2 BOM：jackson-2-bom=2.21.8、jackson-bom(Jackson 3)=3.1.8。
+                <spring-boot.version>4.2.1</spring-boot.version>
+                <!-- 对齐 Boot 4.2.1 BOM：jackson-2-bom=2.21.9、jackson-bom(Jackson 3)=3.1.9。
                      保留这两个属性是为了与 4.0/4.1 profile 结构一致；实际版本由 BOM 管理，
                      不要在根 pom 反向钉 Netty/Jackson，否则与 Boot BOM 冲突（见适配指南 §4.1）。 -->
-                <jackson.version>2.21.8</jackson.version>
+                <jackson.version>2.21.9</jackson.version>
                 <jackson-annotations.version>2.21</jackson-annotations.version>
             </properties>
         </profile>

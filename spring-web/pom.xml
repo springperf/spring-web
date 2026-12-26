@@ -203,7 +203,7 @@
                     <plugin>
                         <groupId>org.pitest</groupId>
                         <artifactId>pitest-maven</artifactId>
-                        <version>1.16.1</version>
+                        <version>1.31.1</version>
                         <configuration>
                             <!-- 只对每请求热点包做变异：全模块是小时级，且大部分代码已有 E2E 覆盖。
                                  暂不设 mutationThreshold —— 先积累 baseline，避免第一天就因为一个
@@ -227,17 +227,17 @@
                             <dependency>
                                 <groupId>org.pitest</groupId>
                                 <artifactId>pitest-junit5-plugin</artifactId>
-                                <version>1.2.2</version>
+                                <version>1.2.3</version>
                             </dependency>
                             <dependency>
-                                <!-- pitest-junit5-plugin 自带的 launcher 版本低于本项目实际使用的 platform
-                                     （jupiter 5.12.2 → platform 1.12.2），两者不齐会在 minion 里报
-                                     "OutputDirectoryProvider not available" 并直接失败。
-                                     注意：JUnit 版本由 Boot BOM 决定（junit-jupiter 5.12.2 / platform 1.12.2），
-                                     因此这里必须对齐 platform 1.12.2。 -->
+                                <!-- pitest-junit5-plugin 自带的 launcher 版本（1.9.2）低于本项目实际使用的
+                                    platform，两者不齐会在 minion 里报 "OutputDirectoryProvider not
+                                    available" 并直接失败。
+                                    注意：JUnit 版本由 Boot BOM 决定（Boot 4.1 → junit-jupiter 6.0.3 /
+                                    platform 6.0.3），因此这里必须对齐 platform 6.0.3。 -->
                                 <groupId>org.junit.platform</groupId>
                                 <artifactId>junit-platform-launcher</artifactId>
-                                <version>1.12.2</version>
+                                <version>6.0.3</version>
                             </dependency>
                         </dependencies>
                     </plugin>

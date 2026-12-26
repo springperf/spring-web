@@ -32,7 +32,10 @@ class ServletBridgeE2eTest extends BaseE2ETest {
             String body = resp.body().string();
             assertTrue(body.contains("\"requestURL\":\"" + url("/api/servlet-bridge/request-url") + "\""));
             assertTrue(body.contains("\"scheme\":\"http\""));
-            assertTrue(body.contains("\"remoteAddr\":\"127.0.0.1\""));
+            assertTrue(
+                    body.contains("\"remoteAddr\":\"127.0.0.1\"")
+                            || body.contains("\"remoteAddr\":\"0:0:0:0:0:0:0:1\""),
+                    "unexpected remoteAddr in: " + body);
             assertTrue(body.contains("\"secure\":\"false\""));
             assertTrue(body.contains("\"method\":\"GET\""));
         }

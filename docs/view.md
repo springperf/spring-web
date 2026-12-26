@@ -37,17 +37,17 @@
 <dependency>
     <groupId>com.ibeetl</groupId>
     <artifactId>beetl-core</artifactId>
-    <version>3.21.2.RELEASE</version>
+    <version>3.21.3.RELEASE</version>
 </dependency>
 <dependency>
     <groupId>com.ibeetl</groupId>
     <artifactId>beetl-default-antlr4.9-support</artifactId>
-    <version>3.21.2.RELEASE</version>
+    <version>3.21.3.RELEASE</version>
 </dependency>
 <dependency>
     <groupId>com.ibeetl</groupId>
     <artifactId>beetl-ext</artifactId>
-    <version>3.21.2.RELEASE</version>
+    <version>3.21.3.RELEASE</version>
 </dependency>
 ```
 

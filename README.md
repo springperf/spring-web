@@ -150,12 +150,12 @@ The perf framework delivers **1.45\~12.6x** throughput over Servlet containers, 
 
 | Dimension | WebPerf | Spring MVC (Tomcat) |
 |-----------|-----------|---------------------|
-| Engine | Netty 4.2.15.Final | Spring MVC 6.1.15 + Tomcat 10.1.33 (Undertow 2.3.17.Final) |
+| Engine | Netty 4.2.22.Final | Spring MVC 6.1.15 + Tomcat 10.1.33 (Undertow 2.3.17.Final) |
 | Throughput (json 4t) | **37,508** ops/s | 19,900 ops/s (1.88x) |
 | P50 Latency (bytes 4t) | **0.10ms** | 0.15ms |
 | Steady-state heap (4t) | **24MB** | 26MB |
 
-> **Benchmark snapshot.** The figures above come from a single JMH run (JDK 17 + G1GC, 1GB heap); the comparison containers are version-managed by Spring Boot 3.2.12 (Spring Framework 6.1.15, Tomcat 10.1.33, Undertow 2.3.17.Final). The Netty version listed for WebPerf is the framework's current one (4.2.15.Final), while the four comparison containers were pinned at the time of that run — see the [full benchmark report](docs/en/benchmark.md#framework-versions) for the exact matrix and how to reproduce it.
+> **Benchmark snapshot.** The figures above come from a single JMH run (JDK 17 + G1GC, 1GB heap); the comparison containers are version-managed by Spring Boot 3.2.12 (Spring Framework 6.1.15, Tomcat 10.1.33, Undertow 2.3.17.Final). The Netty version listed for WebPerf is the framework's current one (4.2.22.Final), while the four comparison containers were pinned at the time of that run — see the [full benchmark report](docs/en/benchmark.md#framework-versions) for the exact matrix and how to reproduce it.
 
 | I/O model | Netty non-blocking transport + EventLoop | Servlet blocking I/O + container threads |
 | Thread model | EventLoop direct or `@RunInPool` on-demand | Fixed container thread pool |
@@ -181,7 +181,7 @@ adaptation branches. Minimum supported: **Spring Boot 2.7.x**.
 > The `2.7.x` branch targets **Spring Boot 2.7.x** (validated on 2.7.18). See
 > [Version Compatibility](docs/en/compatibility.md) for the version matrix and supported range.
 
-> The `4.1.x` branch has its own project version, independent of the mainline; `4.1.7` and `4.1.8` are already released, and `4.1.9` is the current target release (expected 2026-12-28). Its `spring-boot.version` (Boot 4.1.0 in that branch) is unrelated to the project version.
+> The `4.1.x` branch has its own project version, independent of the mainline; `4.1.7` and `4.1.8` are already released, and `4.1.9` is the current target release (expected 2026-12-28). Its `spring-boot.version` (Boot 4.1.4 in that branch) is unrelated to the project version.
 >
 > See [Version Compatibility](docs/en/compatibility.md) for version floor notes, branch recommendations, and detailed compatibility information.
 
