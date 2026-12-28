@@ -74,15 +74,37 @@
                     <plugin>
                         <groupId>org.graalvm.buildtools</groupId>
                         <artifactId>native-maven-plugin</artifactId>
-                        <!-- Spring Boot 4.1 官方基线 Native Build Tools 1.1.18；
+                        <!-- 对齐 Spring Boot 4.1.4 BOM 的 native-build-tools-plugin 1.1.21；
                              0.10.x 配 GraalVM 25 时无法正确消费新版 reachability metadata。 -->
-                        <version>1.1.18</version>
+                        <version>1.1.21</version>
                         <extensions>true</extensions>
                         <configuration>
                             <buildArgs>
                                 <buildArg>-H:-CheckToolchain</buildArg>
                             </buildArgs>
-                            <!-- Oracle GraalVM 25 下 NBT 1.1.18 默认生成 base_sbom.json 并挂为
+                            <!-- NBT 1.1.21 默认拉取可达性元数据仓库 1.0.23：Netty 4.2.22 尚未进入
+                                 netty-common / netty-transport 的 tested-versions，仓库会回落到
+                                 latest（5.0.0.Alpha2，Netty 5）元数据，与 4.2 类结构
+                                 （PlatformDependent0$5 等）错配，原生镜像首次请求时
+                                 ReferenceCountUtil 静态初始化失败、/health 不就绪
+                                 （oracle/graalvm-reachability-metadata#11228）。
+                                 这里显式锁定到上游 4.2.x default-for 指向的元数据版本；
+                                 待稳定版元数据仓库覆盖 4.2.22 后可移除该覆盖。 -->
+                            <metadataRepository>
+                                <dependencies>
+                                    <dependency>
+                                        <groupId>io.netty</groupId>
+                                        <artifactId>netty-common</artifactId>
+                                        <metadataVersion>4.2.19.Final</metadataVersion>
+                                    </dependency>
+                                    <dependency>
+                                        <groupId>io.netty</groupId>
+                                        <artifactId>netty-transport</artifactId>
+                                        <metadataVersion>4.2.1.Final</metadataVersion>
+                                    </dependency>
+                                </dependencies>
+                            </metadataRepository>
+                            <!-- Oracle GraalVM 25 下 NBT 默认生成 base_sbom.json 并挂为
                                  json:cyclonedx 附件，但 install 阶段该文件已不可用，导致
                                  maven-install-plugin 失败；native smoke 不需要 SBOM，交付 SBOM
                                  仍由 ci.yml 的 cyclonedx:makeAggregateBom 产出。 -->

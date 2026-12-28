@@ -25,7 +25,7 @@ jobs:
       - name: Set up GraalVM
         uses: graalvm/setup-graalvm@60e76998d25690099182b796e99b8804da582d90 # v1
         with:
-          # Spring Boot 4 官方要求 GraalVM 25+（Native Build Tools 1.1.18）：Boot 4 的
+          # Spring Boot 4 官方要求 GraalVM 25+（示例模块 Native Build Tools 对齐 Boot 4.1.4 BOM 的 1.1.21）：Boot 4 的
           # process-aot 生成统一 reachability-metadata.json，并使用 GraalVM 25 的
           # typeReached 条件。此前用 GraalVM for JDK 17（native-image 23.x）时，
           # ApplicationContextInitializer 的反射提示无法生效，native 启动即报
