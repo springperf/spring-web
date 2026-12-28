@@ -20,6 +20,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicReference;
@@ -36,7 +37,7 @@ import io.springperf.web.context.PropertiesConstant;
  * </p>
  * <ul>
  * <li><b>每 session 一文件</b>：{@code <store-dir>/<sessionId>.session}，便于并发写与局部恢复。</li>
- * <li><b>原子写</b>：先写 {@code <id>.tmp}，再 {@code ATOMIC_MOVE} 替换目标，避免半写损坏。</li>
+ * <li><b>原子写</b>：先写 {@code <id>.<random>.tmp}，再 {@code ATOMIC_MOVE} 替换目标，避免半写损坏。</li>
  * <li><b>不可序列化属性跳过</b>：逐属性序列化，失败者跳过并 warn，不影响其余属性与整个会话。</li>
  * <li><b>坏文件容错</b>：启动加载时反序列化失败（损坏 / 类版本不匹配）跳过并 warn，不影响启动。</li>
  * <li><b>可选反序列化过滤</b>：构造时可传入 {@link ObjectInputFilter}（来自 {@code
@@ -293,7 +294,7 @@ public class FileHttpSessionStorage implements HttpSessionStorage {
     /**
      * 落盘会话：过滤排除名单与不可序列化属性后，原子写入 {@code <id>.session}。 写入失败只 warn，不影响请求处理。
      * <p>
-     * 同一会话的写串行化；tmp 名带上线程号，锁万一被绕过也不会写坏彼此的目标文件。
+     * 同一会话的写串行化；tmp 使用每次写入唯一的随机名，跨实例/进程并发保存同一会话时互不覆盖。
      * </p>
      */
     @Override
@@ -320,8 +321,10 @@ public class FileHttpSessionStorage implements HttpSessionStorage {
                 return;
             }
             Path target = fileOf(id);
-            // 同一会话的落盘已由条带锁互斥，tmp 名带上线程 id 属多余（且会让遗留 tmp 的数量随线程数放大）
-            Path tmp = storeDir.resolve(id + TMP_SUFFIX);
+            // 条带锁只互斥本实例；共享 store-dir 的另一实例/进程可能并发保存同一会话。
+            // 固定 <id>.tmp 会被两边交错覆盖（可出现 owner=A、version=B 的混合文件），
+            // ATOMIC_MOVE 只保证替换动作原子、不保证被替换内容完整，故 tmp 名必须每次唯一。
+            Path tmp = storeDir.resolve(id + "." + UUID.randomUUID() + TMP_SUFFIX);
             try {
                 Files.write(tmp, payload);
                 Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
