@@ -16,6 +16,7 @@ import org.springframework.http.HttpStatus;
 
 import java.lang.reflect.Method;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -227,8 +228,11 @@ class DisruptorQueueCoverageTest {
      */
     static class BlockingService {
         static volatile boolean block = false;
+        /** 已进入并卡在 handle() 的线程数（池内 worker + CallerRunsPolicy 的消费者线程）。 */
+        static final AtomicInteger ENTERED = new AtomicInteger();
 
         public void handle(List<? extends BatchRequest<?>> batch) throws Exception {
+            ENTERED.incrementAndGet();
             while (block) {
                 Thread.sleep(10);
             }
@@ -242,9 +246,25 @@ class DisruptorQueueCoverageTest {
     }
 
     /**
-     * 填满 RingBuffer：阻塞消费链路后持续入队，直到剩余容量降为 0。 用 {@code remainingCapacity()} 判定而非固定次数，避免依赖 "恰好多少个请求填满" 的实现细节。
+     * 填满 RingBuffer：先等待消费链路彻底阻塞，再持续入队直到剩余容量降为 0。 用 {@code remainingCapacity()} 判定而非固定次数，避免依赖 "恰好多少个请求填满" 的实现细节。
      */
-    private void fillRingBuffer(DisruptorQueue q) {
+    private void fillRingBuffer(DisruptorQueue q) throws InterruptedException {
+        // 阻塞链路 = 2 个池内 worker（consumerSize=2）+ 1 个被 CallerRunsPolicy 落到
+        // Disruptor 消费者线程上的调用。三者都卡在 handle() 后消费者才不会继续推进序号。
+        // 若只循环入队到 remainingCapacity()==0 就断言，消费者可能还没被调度起来：
+        // 生产者先把环形缓冲灌满（断言瞬时为真），随后消费者醒来腾出槽位，紧接着的
+        // THROW/DROP 溢出断言就会偶发失败（CI 低调度下已出现）。
+        int target = BlockingService.ENTERED.get() + 3;
+        for (int i = 0; i < 8 && BlockingService.ENTERED.get() < target; i++) {
+            q.enqueue(request());
+            Thread.sleep(1);
+        }
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (BlockingService.ENTERED.get() < target && System.nanoTime() < deadline) {
+            Thread.sleep(2);
+        }
+        assertTrue(BlockingService.ENTERED.get() >= target,
+                "批量消费链路未在 10s 内被 BlockingService 卡住: entered=" + BlockingService.ENTERED.get());
         int guard = 0;
         while (q.remainingCapacity() > 0 && guard++ < 2000) {
             q.enqueue(request());
