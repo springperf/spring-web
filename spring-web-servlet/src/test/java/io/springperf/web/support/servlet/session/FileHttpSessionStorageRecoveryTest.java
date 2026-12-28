@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentMap;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -185,12 +186,20 @@ class FileHttpSessionStorageRecoveryTest {
     void saveSession_ioFailureCleansUpTmp() throws Exception {
         FileHttpSessionStorage storage = open();
         HttpSessionData session = storage.createSession();
-        Path tmp = Files.createDirectory(tempDir.resolve(session.getId() + ".tmp"));
+        // tmp 名是随机的，无法预置目标路径制造写失败；改为让最终原子移动失败：
+        // 目标路径是非空目录 → 写 tmp 成功、ATOMIC_MOVE 替换失败（IOException），触发清理路径。
+        Path target = Files.createDirectory(tempDir.resolve(session.getId() + ".session"));
+        Path blocker = target.resolve("blocker");
+        Files.write(blocker, new byte[] { 1 });
 
         storage.saveSession(session);
 
-        assertFalse(Files.exists(tmp), "写 tmp 失败后必须清理，不能遗留半写文件");
-        assertFalse(Files.exists(tempDir.resolve(session.getId() + ".session")));
+        try (Stream<Path> files = Files.list(tempDir)) {
+            assertFalse(files.anyMatch(p -> p.getFileName().toString().endsWith(".tmp")), "写盘失败后必须清理本次 tmp，不能遗留半写文件");
+        }
+        Files.delete(blocker);
+        Files.delete(target);
+        assertFalse(Files.exists(tempDir.resolve(session.getId() + ".session")), "失败会话不得生成 .session 文件");
     }
 
     @Test
