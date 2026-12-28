@@ -169,18 +169,19 @@ class AsyncSupportRegistryTest {
         registry.initComponentPhase1();
         registry.initComponentPhase2();
 
-        // 捕获 asyncReadyCallback 并执行，验证内部 executor.submit 不会因 null 而 NPE
-        doAnswer(invocation -> {
-            Runnable callback = invocation.getArgument(0);
-            callback.run();
-            return null;
-        }).when(asyncWebRequest).setAsyncReadyCallback(any(Runnable.class));
-
         WebAsyncTask<String> webAsyncTask = new WebAsyncTask<>(() -> "ok");
 
         assertDoesNotThrow(() -> registry.startCallableProcessing(asyncWebRequest, webAsyncTask));
         // 证明确实走到异步装配（回调被注册），而不是因 null 兜底提前返回
-        verify(asyncWebRequest).setAsyncReadyCallback(any(Runnable.class));
+        ArgumentCaptor<Runnable> readyCallback = ArgumentCaptor.forClass(Runnable.class);
+        verify(asyncWebRequest).setAsyncReadyCallback(readyCallback.capture());
+
+        // 在测试线程显式执行回调（不要放在 stubbing answer 里）：提交异步任务后由
+        // SimpleAsyncTaskExecutor 的 worker 并发调用同一个 mock，若主线程同时在
+        // stubbing 会偶发 Mockito UnfinishedStubbingException。
+        assertDoesNotThrow(() -> readyCallback.getValue().run());
+        // 证明兜底 executor 的 submit 可用，且任务结果能写回
+        verify(asyncWebRequest, timeout(2000)).setConcurrentResultAndDispatch("ok");
     }
 
     @Test
@@ -200,20 +201,24 @@ class AsyncSupportRegistryTest {
         registry.initComponentPhase1();
         registry.initComponentPhase2();
 
-        // 连续两次异步任务（均无显式 executor），兜底 executor 应懒加载且复用同一实例
+        // 连续两次异步任务（均无显式 executor），兜底 executor 应懒加载且复用同一实例。
+        // 不执行 setAsyncReadyCallback：兜底 executor 在回调注册前已选定，执行回调只会让
+        // SimpleAsyncTaskExecutor 的 worker 并发访问同一 mock，跨线程干扰第二轮 stubbing。
+        Object firstFallback = null;
         for (int i = 0; i < 2; i++) {
-            doAnswer(invocation -> {
-                Runnable callback = invocation.getArgument(0);
-                callback.run();
-                return null;
-            }).when(asyncWebRequest).setAsyncReadyCallback(any(Runnable.class));
             WebAsyncTask<String> task = new WebAsyncTask<>(() -> "ok");
             assertDoesNotThrow(() -> registry.startCallableProcessing(asyncWebRequest, task));
-        }
 
-        Object fallback = getFallbackExecutor(registry);
-        assertNotNull(fallback, "无默认池时兜底 executor 应被懒加载创建");
-        assertInstanceOf(org.springframework.core.task.SimpleAsyncTaskExecutor.class, fallback);
+            Object fallback = getFallbackExecutor(registry);
+            assertNotNull(fallback, "无默认池时兜底 executor 应被懒加载创建");
+            assertInstanceOf(org.springframework.core.task.SimpleAsyncTaskExecutor.class, fallback);
+            if (i == 0) {
+                firstFallback = fallback;
+            } else {
+                assertSame(firstFallback, fallback, "两次异步任务应复用同一兜底 executor 实例");
+            }
+        }
+        verify(asyncWebRequest, times(2)).setAsyncReadyCallback(any(Runnable.class));
     }
 
     /**
