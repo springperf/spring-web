@@ -20,7 +20,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * 双实例共享 store-dir 的落盘契约（P2-B）：写锁是实例级的，跨实例只能靠 {@code <id>.tmp} + {@code ATOMIC_MOVE} 保证目标文件完整。 本测试把这一现状钉住，不改生产实现。
+ * 双实例共享 store-dir 的落盘契约（P2-B）：写锁是实例级的，跨实例靠每次写入唯一的 {@code <id>.<random>.tmp} + {@code ATOMIC_MOVE} 保证目标文件完整。 曾经固定
+ * {@code <id>.tmp}：两实例并发写会交错覆盖同一临时文件，落盘可能出现 owner/version 混合（CI 已复现），本测试同时钉住该回归。
  */
 class FileHttpSessionStorageMultiInstanceTest {
 
