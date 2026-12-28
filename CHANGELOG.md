@@ -6,6 +6,41 @@
 
 > 本日志在 `2.7.x` / `master` / `4.1.x` 三分支同步维护：每个分支都保留全部版本的变更记录，便于跨分支查阅与同步；各节内容保持其所属分支的语境。
 
+## [4.1.9] - 2026-12-28
+> **关于本版本**：将 master 3.5.9 的变更同步到 Spring Boot 4.1 / Spring Framework 7 / Jackson 3 基线；除版本基线、Jackson 3 适配、无 Servlet 容器约束与 Netty 跟随 Boot 4 BOM 外，条目与 master 的 3.5.9 对应。本版同时将 4.1.x 依赖基线升级到 Boot 4.1.4 并对齐生态版本（见「变更」）。
+> ⚠️ **本版含破坏性变更**：异步派发与动态 Filter 的部分公开扩展点有签名/语义调整，视图解析与内容协商行为向 Spring MVC 对齐；升级前请先读 [破坏性变更说明](docs/breaking-changes.md) 的 4.1.9 节。
+
+### 新增
+
+- **派发类型感知的 `WebFilter` 链**：`WebFilter` 新增默认派发开关 `runOnRequestDispatch()` / `runOnForwardDispatch()` / `runOnIncludeDispatch()` / `runOnAsyncResultDispatch()` / `runOnServletAsyncDispatch()`（原生 `WebFilter` 默认只参与 REQUEST；Servlet Filter 适配器按声明参与）；core 新增 `DispatcherType` 枚举；`WebFilterRegistry` 按派发类型执行过滤链：FORWARD / INCLUDE 使用隔离游标的本地链，框架异步结果链使用独立可缓存链、固定末端为 `DispatcherHandler.asyncDispatchBody`。同步请求不再承担异步游标/指标槽开销，异步状态移入 `PerfAsyncWebRequest`
+- **Servlet 动态 Filter 注册与 JSP 文件映射**：`ServletContext.addFilter()` 支持按 `isMatchAfter` 插到链首/链尾、按 Servlet 名称展开 URL 映射，以及按 `REQUEST` / `FORWARD` / `INCLUDE` / `ASYNC` 派发类型分别登记；`ERROR` 派发仍不支持并在登记时显式拒绝，`setAsyncSupported` 仍为全局开关（映射到 `ASYNC` 时告警）。`@WebFilter(dispatcherTypes=...)` 与动态 `addMappingForUrlPatterns` 声明实际生效。`addJspFile()` 支持登记把请求转发到固定 JSP 的 `JspFileServlet`（校验 `.jsp` 路径、拒绝覆盖 JSP 自身的 URL 映射、检测相互转发循环；4.1.8 中该 API 仍不支持）。详见[动态注册配置参考](docs/configuration.md#动态注册-servlet--filterservletcontextaddservlet--addfilter)
+- **`forward:` 视图与 `redirect:` URL 模板**：新增 `ForwardView` 与 `ForwardDispatcher` 抽象；引入 `spring-web-servlet` 时 `forward:` 前缀走真实 `RequestDispatcher.forward`（FORWARD filter 链、model 作为 request 属性），`redirect:/orders/{id}` 支持路径变量模板（变量名限制为 URI 模板合法字符，非法写法保持字面量）
+- **Spring MVC 视图桥与内容协商**：新增 `ViewResolver` 兼容接口、`SpringViewResolverAdapter`；`WebMvcConfigurer` 的 `configureViewResolvers` / `configureContentNegotiation` 经 `WebMvcConfigurerBridge` 桥接；`ContentNegotiationConfigurer` 支持 `mediaType(s)` / `ignoreAcceptHeader` / `favorParameter` / `parameterName`；`ViewResolverRegistry` 支持 `registerMediaTypeSuffix` 并按 Accept 生成后缀候选；Thymeleaf 后缀匹配对齐 Spring MVC（已带可识别扩展名的视图名不追加 suffix，内容协商模板按「视图名.扩展名」定位并按最终扩展名决定模板模式）。详见[视图文档](docs/view.md)
+- **Post/Redirect/Get Flash 属性**：新增 `RedirectAttributes` / `RedirectAttributesModelMap`、`FlashMap`、`FlashMapSupport`、`FlashMapInterceptor`、`RedirectAttributesArgumentResolverProvider` 与最小 `RequestContextUtils` 兼容类（仅 `getInputFlashMap` / `getOutputFlashMap` / `saveOutputFlashMap` 三个方法）；`addFlashAttribute` 的值存入 session、在重定向目标消费一次后清除，按目标路径与 query 参数精确匹配并按 session 分片锁保护，默认 3 分钟过期；`spring-web-mvc-support` 自动配置以 `@ConditionalOnMissingBean` 注册相关 Bean
+
+### 变更
+
+- **`ViewResolverRegistry` 协商候选生成**：不再复制或整表排序 Accept 列表，按每个注册后缀挑出优先级最高的 Accept（特异性 → 质量值 → 原序）生成候选，避免每次请求的临时列表与排序
+- **嵌套 FORWARD / INCLUDE 与异步派发状态**：嵌套派发的 mapping result、405 预检候选、拦截器列表与 ThreadLocal 上下文统一保存/恢复；异步重放使用派发前快照的 mapping 与拦截器列表，`InterceptorRegistry` 统一交换缓存、前后置回调保持对称
+- **Spring MVC 视图/协商配置开始生效**：此前被忽略的 `configureViewResolvers` / `configureContentNegotiation` 现在会参与视图解析；Thymeleaf 已带可识别扩展名的视图名按原名解析（不再寻找 `home.json.html`），协商模板按 `home.json` 等完整名定位
+- **动态 Filter 与 `@WebFilter` 派发语义**：非 REQUEST 派发不再一律不支持；`isMatchAfter=false` 按规范前置、`true` 追加链尾；同一 filter 在同派发类型下混用两种位置时合并为链首位置并告警；Servlet Filter 适配器在框架异步结果链默认参与，原生 `WebFilter` 默认不参与
+- **URL 拆分统一**：新增 `WebUtils` path/query/fragment 拆分；`Location: /target#sec?x=1` 的 fragment 不参与 flash 匹配与重定向参数，`RedirectView`、`FlashMapSupport`、`jsessionid` 重写共用该工具
+- **性能：无会话 Cookie 时跳过高成本 Cookie 解析**：`PerfHttpServletRequest#getRequestedSessionId()` 先以零分配方式探测原始 Cookie 中是否含会话 Cookie 名，仅在可能命中时回退完整 HTTP Cookie 解码，同时保留 `;jsessionid` URL 重写回退
+- **响应输出流轻量化**：`WebServerHttpResponse#getBody()` 改返回通用 `LightweightByteBufOutputStream`，仅保证 `OutputStream` 契约（`close()` 不释放 buffer、`flush()` 无操作），避免每响应分配字段更多的 Netty `ByteBufOutputStream`；运行期不再保证可强转为 `ByteBufOutputStream`，详见[破坏性变更说明](docs/breaking-changes.md)的 4.1.9 节
+- **Native smoke 修复**：示例 `native-maven-plugin` 从 NBT 1.1.18 对齐到 1.1.21（Boot 4.1.4 BOM 基线），并在 `metadataRepository` 中把 `netty-common` 锁定到 `4.2.19.Final` 元数据、`netty-transport` 锁定到 `4.2.1.Final` 元数据——默认元数据仓库（1.0.23）尚未收录 Netty 4.2.22，`netty-common` / `netty-transport` 会回落到 Netty 5.0.0.Alpha2 元数据（`PlatformDependent0` 条件类编号不匹配），导致原生镜像首次请求时 `io.netty.util.ReferenceCountUtil` 静态初始化失败、`/health` 不就绪（oracle/graalvm-reachability-metadata#11228）
+- **依赖基线升级**：Boot 默认基线 `4.1.0` → **`4.1.4`**（`spring-boot-4.0` 4.0.7 → 4.0.11、`spring-boot-4.2` 4.2.0 → 4.2.1；Jackson2/3 对齐 2.21.9 / 3.1.9，Netty 4.2.22.Final，JUnit 6.0.3）；移除根 pom 对 Mockito / ByteBuddy / AssertJ / SnakeYAML 的显式覆盖，交回 Boot BOM（实际 5.23.0 / 1.18.17 / 3.27.7 / 2.6；Lombok 1.18.48 仅保留给 annotationProcessorPaths）。SpringDoc `2.3.0` → **3.1.1**（`SwaggerUiAutoConfiguration` 显式限定 `springWebOpenApiCustomizer`，避开 SpringDoc 3 新增的 `globalOpenApiCustomizer`）、Swagger UI webjar `5.2.0` → **5.36.0**、Spring Boot Admin Client `3.2.0` → **4.1.6**、Spring AI `2.0.1` → **2.0.4**、Disruptor `3.4.4` → **4.0.0**、OkHttp `4.12.0` → **5.5.1**（Maven 下改依赖 `okhttp-jvm`）、ArchUnit `archunit-junit5 1.3.0` → `archunit-junit6 1.5.1`、Fastjson2 `2.0.67`、Hutool `5.8.48`、Beetl `3.21.3.RELEASE`；mutation profile 升级 PITest `1.16.1` → **1.31.1**、`pitest-junit5-plugin 1.2.3`，`junit-platform-launcher` 对齐 `6.0.3`；示例 openapi 的 `swagger-annotations` 改为 `swagger-annotations-jakarta 2.2.55`
+
+- **4.1.x 平台适配**：Spring 7 移除的 `ListenableFuture` 返回链路、`MediaType.SPECIFICITY_COMPARATOR`、`PathPatternParser#isMatchOptionalTrailingSeparator` 与 `NestedServletException` 均以本分支专用写法等价实现；Jackson 3 下响应 writer 缓存按 mapper / `serializationConfig()` / `tokenStreamFactory()` 身份校验，更换 mapper 后自动重建。
+
+### 修复
+
+- **嵌套 forward/include 状态串扰**：内层派发不再覆盖外层 mapping result、405 预检候选、拦截器缓存与 ThreadLocal 上下文，嵌套返回/异常路径对称恢复
+- **Multipart 拒绝路径双重释放**：`MessageToMessageDecoder` 已负责释放解码后的 `HttpContent`，移除 400 与超限拒绝分支的手动 release，避免 `IllegalReferenceCountException` 掩盖原始 400；畸形请求 `offer()` 失败只记录首个失败（不带堆栈），`start()` 重置去重标记以支持连接复用
+- **`StreamEmitter.send()` 与 `complete()` 竞态**：完成标志早读后进入锁的窗口内若另一线程完成流，payload 不再进入 `earlySendDataList` 在终止块后写出；补充锁存交错单测与无 flush 异步 `complete()` E2E
+- **Flash 与重定向 fragment/query 处理**：修复 `/target#sec?x=1` 的 fragment 被当成目标参数导致 flash 无法消费而悬留；`jsessionid` 重写与 redirect URI 模板变量名解析同步修正
+- **Multipart 超限拒绝后的连接复用挂起**：413 响应此前未声明关闭连接，而聚合器已进入丢弃态，keep-alive 连接被客户端复用发送的下一个请求会被静默丢弃直至超时；现在 413 显式带 `Connection: close` 并在写完后关闭连接，避免连接池复用挂起
+- **`HandlerInterceptorWrapper` 空异常透传**：`afterCompletion` 收到 `null` 异常时不再包装成 `ServletException`，与 Spring MVC 约定保持一致；非 `Exception` 的 `Error` 在 4.1.x 下仍包装为 `jakarta.servlet.ServletException`
+
 ## [2.7.9] - 2026-12-25
 > **关于本版本**：将 master 3.5.9 的变更同步到 Spring Boot 2.7 / Spring Framework 5.3 / javax Servlet 4.0 基线；除版本基线与按 2.7.x 边界跳过的能力（Thymeleaf 3.1 交换优化、Servlet 6 请求标识、虚拟线程、AOT/native-image、Spring AI）外，条目与 master 的 3.5.9 对应，并包含 2.7.x 专属修复。
 > ⚠️ **本版含破坏性变更**：异步派发与动态 Filter 的部分公开扩展点有签名/语义调整，视图解析与内容协商行为向 Spring MVC 对齐；升级前请先读 [破坏性变更说明](docs/breaking-changes.md) 的 2.7.9 节。
@@ -133,6 +168,7 @@
 
 - **SSE 协议注入**：`id` / `event` 字段中的换行在写入前拒绝，避免上游值伪造额外 SSE 字段（此前依赖 Spring 补丁版本的行为）
 - **外部重定向白名单**：可选 `spring.web.view.redirect-hosts` 限制外部重定向目标，可阻断含 userinfo 混淆的地址
+
 ## [2.7.8] - 20261126
 > ⚠️ **本版含破坏性变更**：Servlet 规范语义、视图错误与内容协商、部分配置项的校验方式均有调整，
 > **升级前请先读 [破坏性变更说明](docs/breaking-changes.md) 的 2.7.8 节**。
@@ -300,7 +336,7 @@
 
 ### 变更
 
-- **分支定位**：本分支（`4.1.x`）**专用 Spring Boot 4.1**（`-Pspring-boot-4.0` 可切 4.0），**不再兼顾 3.5.x**——「一份代码同时支持两版」的目标由 master（纯 3.5.x）与本分支的分工取代。默认构建即为 4.1，无需 `-P` 切换。master 侧的差异与同步规则见 [4.1.x 适配指南](.agent/context/4.1.x-adaptation-checklist.md)
+- **分支定位**：本分支（`4.1.x`）**专用 Spring Boot 4.1**（`-Pspring-boot-4.0` 可切 4.0），**不再兼顾 3.5.x**——「一份代码同时支持两版」的目标由 master（纯 3.5.x）与本分支的分工取代。默认构建即为 4.1，无需 `-P` 切换。master 与本分支的差异见 [版本兼容性说明](docs/compatibility.md)
 - **兼容层整体移除**：`WebHttpHeaders` 的 8 个 MethodHandle 版本分支、`Boot4WebServerInitializedEventBridge` 的 ASM 运行时字节码生成、`ResponseStatusExceptionAdapter` 的方法名反射探测、`ListenableFutureAdapter`（Spring 7 已无该类型，原实现是死代码）等，均已删除，改为直接面向 Spring 7 / Jackson 3 的 API 实现
 - **JSON 栈迁移到 Jackson 3**：`com.fasterxml.jackson.databind` → `tools.jackson.databind`（注解仍用 `com.fasterxml.jackson.annotation`）。Jackson 3 把 `FAIL_ON_NULL_FOR_PRIMITIVES` 默认值由 `false` 改为 `true`，本框架经 `JacksonMappers.defaultMapper()` 显式关闭以保持与 master 一致
 - **Netty 跟随 Boot 4 BOM**：`4.1.137.Final` → `4.2.15.Final`（Boot 4 的基线）。删除了本项目对 14 个 Netty artifact 的钉版
@@ -326,7 +362,7 @@
 
 ### 变更
 
-- **分支策略**：`master` 收敛为**纯 Spring Boot 3.5.x**——此前叠加的 Spring Boot 4 / Spring Framework 7 兼容层（`WebHttpHeaders` 的版本分支与 MethodHandle、`MediaTypeUtils`、`ResponseStatusExceptionAdapter`、`Boot4WebServerInitializedEventBridge`、SB4 Maven Profile 等）已全部移除；4.x 适配改由 `4.1.x` 分支承接（同步规则见 [4.1.x 适配指南](.agent/context/4.1.x-adaptation-checklist.md)）
+- **分支策略**：`master` 收敛为**纯 Spring Boot 3.5.x**——此前叠加的 Spring Boot 4 / Spring Framework 7 兼容层（`WebHttpHeaders` 的版本分支与 MethodHandle、`MediaTypeUtils`、`ResponseStatusExceptionAdapter`、`Boot4WebServerInitializedEventBridge`、SB4 Maven Profile 等）已全部移除；4.x 适配改由 `4.1.x` 分支承接
 - **响应分帧**：`flush(true)` 由「一次性」改为 chunked 渐进式输出
 - **Servlet `PrintWriter`**：`print`/`println` 不再自动提交（对齐 Tomcat `autoFlush=false`）
 - **扩展点签名变更**（源码级不兼容，详见 [破坏性变更说明](docs/breaking-changes.md) 的 3.5.7 节「扩展点签名变更」）
@@ -512,7 +548,6 @@
 
 ### 文档
 
-- **AI 上下文迁移**：`CLAUDE.md` / `.claude` 迁移至 `AGENTS.md` / `.agent`
 - **benchmark 数据刷新**：WSL / 多实例趋势图数据更新
 - **内部实现文档**：servlet bridge / async 流式 / batch 模块文档补齐
 
@@ -647,7 +682,6 @@
 ### 文档
 
 - **README 默认语言改为英文**，新增 `README_CN.md`
-- **`module.md` 等 AI 上下文文档更新**
 
 ## [3.2.3] - 20260710
 ### 新增

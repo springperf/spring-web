@@ -6,6 +6,41 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 > This changelog is maintained in sync across `2.7.x`, `master` and `4.1.x`: every branch keeps the full history of released versions for cross-branch reference, while each section retains the context of its own branch.
 
+## [4.1.9] - 2026-12-28
+> **About this release**: synchronises the master 3.5.9 changes onto the Spring Boot 4.1 / Spring Framework 7 / Jackson 3 baseline; apart from the baseline, Jackson 3 adaptations, the no-Servlet-container constraint and Netty staying on the Boot 4 BOM, the entries match master 3.5.9. This release also upgrades the 4.1.x dependency baseline to Boot 4.1.4 and aligns the ecosystem versions (see "Changed").
+> ⚠️ **This release contains breaking changes**: some public extension points for async dispatch and dynamic filters change signature/semantics, and view resolution and content negotiation align with Spring MVC. **Read the 4.1.9 section of the [breaking changes guide](breaking-changes.md) before upgrading.**
+
+### Added
+
+- **Dispatch-type-aware `WebFilter` chains**: `WebFilter` gains default dispatch switches `runOnRequestDispatch()` / `runOnForwardDispatch()` / `runOnIncludeDispatch()` / `runOnAsyncResultDispatch()` / `runOnServletAsyncDispatch()` (native `WebFilter` participates only in REQUEST by default; Servlet Filter adapters participate according to declaration); core adds the `DispatcherType` enum; `WebFilterRegistry` selects chains per dispatch type: FORWARD / INCLUDE use local chains with an isolated cursor, and the framework async-result chain uses a separate cacheable chain whose fixed terminal is `DispatcherHandler.asyncDispatchBody`. Synchronous requests no longer pay for async cursors or metric slots, and async state moves into `PerfAsyncWebRequest`
+- **Dynamic Servlet Filter registration and JSP file mappings**: `ServletContext.addFilter()` supports inserting before/after the chain via `isMatchAfter`, mapping by Servlet name to its URL patterns, and registering mappings per `REQUEST` / `FORWARD` / `INCLUDE` / `ASYNC`. `ERROR` dispatch remains unsupported and is rejected on registration; `setAsyncSupported` remains a global switch (a warning is logged when mapped to `ASYNC`). `@WebFilter(dispatcherTypes=...)` and dynamic `addMappingForUrlPatterns` declarations now take effect. `addJspFile()` registers a `JspFileServlet` forwarding to a fixed JSP (validates the `.jsp` path, rejects URL mappings covering the JSP itself, and detects mutual forward cycles; this API was still unsupported in 4.1.8). See the [dynamic registration reference](configuration.md#dynamic-servlet--filter-registration-servletcontextaddservlet--addfilter)
+- **`forward:` views and `redirect:` URL templates**: new `ForwardView` and `ForwardDispatcher`; with `spring-web-servlet` present, the `forward:` prefix uses real `RequestDispatcher.forward` (FORWARD filter chain, model exposed as request attributes), and `redirect:/orders/{id}` supports path-variable templates (variable names are restricted to legal URI-template characters; invalid names stay literal)
+- **Spring MVC view bridge and content negotiation**: new `ViewResolver` compatibility interface and `SpringViewResolverAdapter`; `WebMvcConfigurer#configureViewResolvers` / `#configureContentNegotiation` are bridged by `WebMvcConfigurerBridge`; `ContentNegotiationConfigurer` supports `mediaType(s)` / `ignoreAcceptHeader` / `favorParameter` / `parameterName`; `ViewResolverRegistry` adds `registerMediaTypeSuffix` and builds suffix candidates from `Accept`; Thymeleaf suffix matching aligns with Spring MVC (view names with a recognised extension are not appended with the suffix, negotiated templates are located as `<viewName>.<ext>` and the template mode follows the final extension). See the [view guide](view.md)
+- **Post/Redirect/Get flash attributes**: new `RedirectAttributes` / `RedirectAttributesModelMap`, `FlashMap`, `FlashMapSupport`, `FlashMapInterceptor`, `RedirectAttributesArgumentResolverProvider` and a minimal `RequestContextUtils` compatibility class (only `getInputFlashMap` / `getOutputFlashMap` / `saveOutputFlashMap`); `addFlashAttribute` values are stored in the session and cleared after one consumption at the redirect target, matched by target path and query parameters, guarded by a per-session striped lock and expiring after 3 minutes by default. `spring-web-mvc-support` auto-configuration registers the related beans with `@ConditionalOnMissingBean`
+
+### Changed
+
+- **Negotiation candidate generation in `ViewResolverRegistry`**: the Accept list is no longer copied or fully sorted; for each registered suffix the highest-priority compatible Accept (specificity → quality → original order) produces a candidate, avoiding per-request temporary lists and sorting
+- **Nested FORWARD / INCLUDE and async dispatch state**: mapping results, 405 preflight candidates, interceptor lists and ThreadLocal contexts are saved/restored across nested dispatch; async replay uses the mapping and interceptor snapshot captured before hand-off, `InterceptorRegistry` swaps caches consistently and pre/post callbacks remain symmetric
+- **Spring MVC view/negotiation configuration now takes effect**: `configureViewResolvers` / `configureContentNegotiation`, previously ignored, now participate in view resolution; Thymeleaf view names carrying a recognised extension are resolved as-is (no longer looking for `home.json.html`), and negotiated templates are located by their full name such as `home.json`
+- **Dynamic Filter and `@WebFilter` dispatch semantics**: non-REQUEST dispatch is no longer unsupported; `isMatchAfter=false` inserts before the chain and `true` appends, mixing both positions for one filter and dispatcher type is merged into the front position with a warning; Servlet Filter adapters participate in the framework async-result chain by default while native `WebFilter` does not
+- **Unified URL splitting**: new `WebUtils` path/query/fragment split; a fragment such as `/target#sec?x=1` no longer participates in flash matching or redirect parameters, and `RedirectView`, `FlashMapSupport` and `jsessionid` rewriting share this utility
+- **Performance: skip costly cookie parsing without a session cookie**: `PerfHttpServletRequest#getRequestedSessionId()` first probes the raw Cookie header for the session cookie name with zero allocation and falls back to full HTTP cookie decoding only on a possible hit, while preserving the `;jsessionid` URL-rewrite fallback
+- **Lightweight response output stream**: `WebServerHttpResponse#getBody()` now returns the reusable `LightweightByteBufOutputStream`, which guarantees only the `OutputStream` contract (`close()` does not release the buffer and `flush()` is a no-op), avoiding the larger Netty `ByteBufOutputStream` per response. Runtime code is no longer guaranteed to cast to `ByteBufOutputStream`; see the 4.1.9 section of the [breaking changes guide](breaking-changes.md)
+- **Native smoke fix**: align the example `native-maven-plugin` from NBT 1.1.18 to 1.1.21 (the Boot 4.1.4 BOM baseline) and pin the `metadataRepository` metadata versions for `netty-common` (`4.2.19.Final`) and `netty-transport` (`4.2.1.Final`). The default metadata repository (1.0.23) does not cover Netty 4.2.22 yet, so those artifacts fell back to the Netty 5.0.0.Alpha2 metadata (`PlatformDependent0` condition class numbering mismatch), making `io.netty.util.ReferenceCountUtil` fail static initialization on the first native request and `/health` never become ready (oracle/graalvm-reachability-metadata#11228)
+- **Dependency baseline upgrade**: default Spring Boot `4.1.0` → **`4.1.4`** (`spring-boot-4.0` 4.0.7 → 4.0.11, `spring-boot-4.2` 4.2.0 → 4.2.1; Jackson 2/3 aligned to 2.21.9 / 3.1.9, Netty 4.2.22.Final, JUnit 6.0.3); the root pom no longer overrides Mockito / ByteBuddy / AssertJ / SnakeYAML, delegating to the Boot BOM (resolved 5.23.0 / 1.18.17 / 3.27.7 / 2.6; Lombok 1.18.48 is kept only for `annotationProcessorPaths`). SpringDoc `2.3.0` → **3.1.1** (`SwaggerUiAutoConfiguration` explicitly qualifies `springWebOpenApiCustomizer` to avoid the `globalOpenApiCustomizer` added by SpringDoc 3), Swagger UI webjar `5.2.0` → **5.36.0**, Spring Boot Admin Client `3.2.0` → **4.1.6**, Spring AI `2.0.1` → **2.0.4**, Disruptor `3.4.4` → **4.0.0**, OkHttp `4.12.0` → **5.5.1** (Maven consumers now depend on `okhttp-jvm`), ArchUnit `archunit-junit5 1.3.0` → `archunit-junit6 1.5.1`, Fastjson2 `2.0.67`, Hutool `5.8.48`, Beetl `3.21.3.RELEASE`; the mutation profile upgrades PITest `1.16.1` → **1.31.1**, `pitest-junit5-plugin 1.2.3`, and aligns `junit-platform-launcher` to `6.0.3`; the openapi example's `swagger-annotations` becomes `swagger-annotations-jakarta 2.2.55`
+
+- **4.1.x platform adaptations**: Spring 7 removed APIs are handled with branch-specific equivalents: the `ListenableFuture` return chain, `MediaType.SPECIFICITY_COMPARATOR`, `PathPatternParser#isMatchOptionalTrailingSeparator` and `NestedServletException`; under Jackson 3 the response writer cache validates mapper / `serializationConfig()` / `tokenStreamFactory()` identity and rebuilds after a mapper swap.
+
+### Fixed
+
+- **Nested forward/include state leakage**: inner dispatch no longer overwrites outer mapping results, 405 preflight candidates, interceptor caches or ThreadLocal contexts; nested return and exception paths restore state symmetrically
+- **Double release on multipart rejection paths**: `MessageToMessageDecoder` already releases the decoded `HttpContent`; manual releases in the 400 and over-limit branches are removed, preventing `IllegalReferenceCountException` from masking the real 400. For malformed requests, `offer()` failures are logged only once without a stack trace, and `start()` resets the dedup flag for connection reuse
+- **`StreamEmitter.send()` / `complete()` race**: if another thread completes the stream after the early completion-flag read and before entering the lock, the payload no longer enters `earlySendDataList` and gets written after the terminal chunk; latch-driven interleaving unit tests and an async `complete()` without flush E2E guard were added
+- **Flash and redirect fragment/query handling**: fixes `/target#sec?x=1` treating the fragment as a target parameter and leaving the flash unconsumed; `jsessionid` rewriting and redirect URI template variable names are corrected as well
+- **Hang on a reused keep-alive connection after a multipart 413 rejection**: the 413 response did not advertise or close the connection while the aggregator was already in discard mode, so the next request on that pooled keep-alive connection was silently discarded until timeout. The 413 response now carries `Connection: close` and the channel closes after the write, preventing pooled-connection hangs
+- **`HandlerInterceptorWrapper` null exception pass-through**: `afterCompletion` now forwards a `null` exception instead of wrapping it in `ServletException` (non-`Exception` `Error` values are still wrapped as `jakarta.servlet.ServletException` on 4.1.x)
+
 ## [2.7.9] - 2026-12-25
 > **About this release**: synchronises the master 3.5.9 changes onto the Spring Boot 2.7 / Spring Framework 5.3 / javax Servlet 4.0 baseline; apart from the baseline and capabilities intentionally out of scope for 2.7.x (Thymeleaf 3.1 exchange optimisations, Servlet 6 request identifiers, virtual threads, AOT/native-image, Spring AI), the entries match master 3.5.9 and include 2.7.x-specific fixes.
 > ⚠️ **This release contains breaking changes**: some public extension points for async dispatch and dynamic filters change signature/semantics, and view resolution and content negotiation align with Spring MVC. **Read the 2.7.9 section of the [breaking changes guide](breaking-changes.md) before upgrading.**
@@ -134,6 +169,7 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **SSE protocol injection**: line breaks in `id` / `event` are rejected before writing, so upstream values cannot forge extra SSE fields (previously dependent on a Spring patch-level behaviour)
 - **External redirect allowlist**: the optional `spring.web.view.redirect-hosts` restricts external redirect targets and blocks destinations with confusing userinfo
+
 ## [2.7.8] - 20261126
 > ⚠️ **This release contains breaking changes**: Servlet specification semantics, view error
 > and content-negotiation behaviour, and the validation of several configuration values have
@@ -305,7 +341,7 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- **Branch positioning**: this branch (`4.1.x`) is **dedicated to Spring Boot 4.1** (`-Pspring-boot-4.0` switches to 4.0) and **no longer supports 3.5.x** — the "one codebase for both" goal is served by the division between master (pure 3.5.x) and this branch. 4.1 is the default build; no `-P` needed. The differences and sync rules are in the [4.1.x adaptation guide](../../.agent/context/4.1.x-adaptation-checklist.md)
+- **Branch positioning**: this branch (`4.1.x`) is **dedicated to Spring Boot 4.1** (`-Pspring-boot-4.0` switches to 4.0) and **no longer supports 3.5.x** — the "one codebase for both" goal is served by the division between master (pure 3.5.x) and this branch. 4.1 is the default build; no `-P` needed.
 - **Compatibility layer removed wholesale**: the eight MethodHandle version branches in `WebHttpHeaders`, the ASM runtime bytecode generation in `Boot4WebServerInitializedEventBridge`, the reflective method-name probing in `ResponseStatusExceptionAdapter`, and `ListenableFutureAdapter` (Spring 7 no longer has the type; the old implementation was dead code) are all gone — the code now targets the Spring 7 / Jackson 3 APIs directly
 - **JSON stack migrated to Jackson 3**: `com.fasterxml.jackson.databind` → `tools.jackson.databind` (annotations still `com.fasterxml.jackson.annotation`). Jackson 3 flips the default of `FAIL_ON_NULL_FOR_PRIMITIVES` from `false` to `true`; the framework disables it explicitly via `JacksonMappers.defaultMapper()` to keep behaviour aligned with master
 - **Netty now follows the Boot 4 BOM**: `4.1.137.Final` → `4.2.15.Final` (Boot 4's baseline). The project's own pins on 14 Netty artifacts were removed
@@ -320,23 +356,23 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [3.5.7] - 20261008
 > ⚠️ **This release contains breaking changes**: configuration keys, response framing,
 > Servlet `flush` semantics, conditional requests / ranges and extension-point signatures
-> have all changed. **Read the [breaking changes guide](../breaking-changes.md) before upgrading.**
+> have all changed. **Read the [breaking changes guide](breaking-changes.md) before upgrading.**
 
 ### Added
 
 - **Static resources & views**: pluggable `WebExchangeProvider` SPI so templates can access the real session and principal; view/encoding configuration keys unified
 - **HTTP protocol semantics**: conditional requests (`If-None-Match` / `If-Modified-Since`), byte ranges (including multi-range `multipart/byteranges` and `Accept-Ranges`), and response framing now follow RFC 7231/7232/7233
-- **Server configuration aligned with Spring Boot**: a set of keys covering connection and request limits, keep-alive timeout/request count, multipart limits, error-response policy and i18n binding (see the configuration reference and the 3.5.7 section of the [breaking changes guide](../breaking-changes.md))
+- **Server configuration aligned with Spring Boot**: a set of keys covering connection and request limits, keep-alive timeout/request count, multipart limits, error-response policy and i18n binding (see the configuration reference and the 3.5.7 section of the [breaking changes guide](breaking-changes.md))
 - **Batch processing**: `@BatchMapping` can run on virtual threads (JDK 21+), preserving the `consumerSize` bound and backpressure semantics
 - **Configuration refresh**: property snapshots and refresh driven by Spring Cloud environment changes
 
 ### Changed
 
-- **Branch strategy**: `master` is now **pure Spring Boot 3.5.x** — the Spring Boot 4 / Spring Framework 7 compatibility layer that had accumulated on it (the version branches and MethodHandles in `WebHttpHeaders`, `MediaTypeUtils`, `ResponseStatusExceptionAdapter`, `Boot4WebServerInitializedEventBridge`, SB4 Maven profiles, etc.) has been removed entirely. 4.x adaptation now lives on the `4.1.x` branch; see the [4.1.x adaptation guide](../../.agent/context/4.1.x-adaptation-checklist.md)
+- **Branch strategy**: `master` is now **pure Spring Boot 3.5.x** — the Spring Boot 4 / Spring Framework 7 compatibility layer that had accumulated on it (the version branches and MethodHandles in `WebHttpHeaders`, `MediaTypeUtils`, `ResponseStatusExceptionAdapter`, `Boot4WebServerInitializedEventBridge`, SB4 Maven profiles, etc.) has been removed entirely. 4.x adaptation now lives on the `4.1.x` branch.
 - **Response framing**: `flush(true)` changed from one-shot to progressive (chunked) output
 - **Servlet `PrintWriter`**: `print` / `println` no longer auto-commit (matching Tomcat's `autoFlush=false`)
-- **Extension-point signature changes** (source-level incompatible; see the extension-point signatures part of the 3.5.7 section in the [breaking changes guide](../breaking-changes.md))
-- **Error mapping** for sessions, redirects and conditional requests adjusted; management-port and forwarding semantics adjusted (both in the 3.5.7 section of the [breaking changes guide](../breaking-changes.md))
+- **Extension-point signature changes** (source-level incompatible; see the extension-point signatures part of the 3.5.7 section in the [breaking changes guide](breaking-changes.md))
+- **Error mapping** for sessions, redirects and conditional requests adjusted; management-port and forwarding semantics adjusted (both in the 3.5.7 section of the [breaking changes guide](breaking-changes.md))
 
 ### Security
 
@@ -518,7 +554,6 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Documentation
 
-- **AI context migration**: `CLAUDE.md` / `.claude` moved to `AGENTS.md` / `.agent`
 - **Benchmark data refresh**: WSL / multi-instance trend data updated
 - **Internals**: servlet bridge / async streaming / batch module docs completed
 
@@ -653,7 +688,6 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Documentation
 
 - **README default language switched to English**, added `README_CN.md`
-- **`module.md` and other AI context docs updated**
 
 ## [3.2.3] - 20260710
 ### Added
