@@ -2,24 +2,19 @@
 
 > [中文版](../breaking-changes.md)
 
-> This is a **cumulative, cross-version and cross-branch ledger**; it belongs to no single version or branch.
-> `2.7.x`, `master` and `4.1.x` maintain the same content in sync. Whenever a release introduces a breaking
-> change, **add a section at the end** and register a row in the version index above. The **complete** item
-> list for a release (new features and fixes included) lives in `CHANGELOG.md`.
+> This file records, version by version, the breaking changes that **require action when upgrading**:
+> removals, renames, signature or visibility changes, and tightened semantics. Every item states either the
+> **migration action** or **why none is needed**; the complete item list for a release (new features and
+> fixes included) lives in `CHANGELOG.md`.
 >
-> - **Scope**: items that force the user to act when upgrading - removals, renames, signature or visibility
->   changes, tightened semantics. New features and ordinary fixes do not belong here.
-> - **Recording rule**: every item states either the **migration action** or **why none is needed**. Intentional
->   changes reported as breaking by the binary-compatibility gate must be matched one by one here; gate
->   configuration and report conventions are in each branch's `CONTRIBUTING.md` and root `pom.xml`
->   (2.7.x does not currently run that gate).
-> - **Version numbers and dates** follow `CHANGELOG.md`; section headings carry the version, so reference a
->   section by its version, not by the numbered heading (numbers shift as versions are added).
+> - **Version numbers and dates** follow `CHANGELOG.md`; reference a section by its version, not by the
+>   numbered heading (numbers shift as versions are added).
 
 ## Version Index
 
 | Version | Date | Subject |
 |---------|------|---------|
+| **4.1.9** | 2026-12-28 | 3.5.9 changes synchronised onto the Boot 4.1 / Spring 7 / Jackson 3 baseline: dispatch-type-aware filter chains and declared dynamic-filter dispatch types, JSP file mappings, `forward:` views and Flash/RedirectAttributes, Spring MVC view/content-negotiation bridges; async and filter signatures, response state fields and output stream contracts adjusted |
 | **2.7.9** | 2026-12-25 | Synchronised master 3.5.9 onto the Boot 2.7 / javax baseline: dispatch-type-aware filter chains and declared dynamic-filter dispatch types, JSP file mappings, `forward:` views and Flash/RedirectAttributes, Spring MVC view/content-negotiation bridges; async and filter signatures, view suffix, response state fields and output stream contracts adjusted |
 | **3.5.9** | 2026-12-24 | Dispatch-type-aware filter chains and declared dynamic-filter dispatch types, `forward:` views and Flash/RedirectAttributes, Spring MVC view/content-negotiation bridges; view suffix and negotiated template naming aligned with Spring MVC, async and filter public signatures adjusted; response base protected state fields and request/exchange attribute read-only/lazy contracts adjusted |
 | **4.1.8** | 2026-11-27 | 3.5.8 changes synchronised onto the Boot 4.1 baseline (with optional Boot 4.2 compatibility added): Servlet specification semantics tightened, dynamic registration implemented, 2ms batching window on by default, repeated `startAsync` and unparseable date headers throw |
@@ -29,6 +24,23 @@
 | **3.5.7** | 2026-10-08 | Configuration keys aligned with Spring Boot / Tomcat: old key aliases removed, extension-point signatures and compat-layer classes adjusted |
 | **2.7.6** | 2026-09-10 | Module split (`spring-web-support` → `spring-web-servlet` + `spring-web-mvc-support`), tightened `redirect:` semantics, view resolution no longer silent, production-grade Netty / pool defaults |
 | **2.7.4** | 2026-08-06 | `JsonConverter` gained the abstract method `toJsonBytes(Object)` |
+
+---
+## [4.1.9] - 2026-12-28
+| Item | Old behavior | New behavior |
+|---|---|---|
+| `AsyncSupportUtils.WEB_ASYNC_REQUEST_ATTRIBUTE` | `public static final RequestAttribute<PerfAsyncWebRequest>`, externally readable/writable | Made private and no longer exposed; `getAsyncWebRequestOrNull(WebServerHttpRequest)` is the read-only query (returns `null` outside async). **Migration**: use `getAsyncWebRequestOrNull` / `isAsyncRequest` instead of the internal attribute constant |
+| `DispatcherHandler.asyncDispatch(WebServerHttpRequest, WebServerHttpResponse, Object)` | Public three-argument method taking the concurrent result and writing it back directly | Changed to `asyncDispatch(WebServerHttpRequest, WebServerHttpResponse)`, reading the concurrent result from the async holder bound on the request; new fixed chain terminal `asyncDispatchBody(WebServerHttpRequest, WebServerHttpResponse)`. **Migration**: callers/subclasses switch to the two-argument form and ensure the result has been stored in `PerfAsyncWebRequest`; `DispatcherHandler#asyncDispatch` is only used internally by the async result chain |
+| `ViewProperties.withoutSuffix(String, String)` | Public static helper used by Thymeleaf to strip an already-present suffix | Removed; Thymeleaf now decides via `resolveResourceName` and `ContentTypeUtils.hasRecognizedFileExtension`. **Migration**: external callers should strip the suffix themselves or pass a bare view name |
+| Dynamic filter dispatch declarations and `isMatchAfter` | Only `REQUEST` and append-to-tail were supported; non-`REQUEST` or `isMatchAfter=false` threw `UnsupportedOperationException` at registration; `@WebFilter(dispatcherTypes=...)` had no effect | `REQUEST`/`FORWARD`/`INCLUDE`/`ASYNC` per-type mappings and `isMatchAfter` prepend/append are supported; `ERROR` remains unsupported and throws `UnsupportedOperationException` at registration; `setAsyncSupported` remains a global switch (a warning is logged when mapping `ASYNC`). **Migration**: remove declarations containing `ERROR`; check chain order for `isMatchAfter=false` and the dispatch types declared on `@WebFilter` so they match the intended execution scope |
+| Servlet Filter participation in the framework async-result chain | In 4.1.8 async result write-back ran directly in `DispatcherHandler#asyncDispatch` without a filter chain | The async-result chain now runs through `WebFilterRegistry#doAsyncFilter`: Servlet Filter adapters participate by default (regardless of declared `dispatcherTypes`), while native `WebFilter` does not participate by default. **Migration**: ensure existing Servlet Filters are idempotent when run for async result write-back; filters that should not participate should be implemented as native `WebFilter` with `runOnAsyncResultDispatch()` overridden to return `false` |
+| Thymeleaf view suffix and negotiated template naming | View names with a recognised extension (e.g. `home.json`) could mismatch between existence check and engine suffixing; negotiation naming was not unified | View names with a recognised extension (`.html`/`.json`/`.js`/`.css`/`.xml`, etc.) resolve as-is and no longer append `spring.thymeleaf.suffix`; content-negotiated templates are located by `<viewName>.<ext>` (e.g. `templates/home.json`) and the template mode follows the final extension. **Migration**: if templates relied on names such as `home.json.html` or non-standard extension conventions, rename them to the full view-name file; ordinary suffixless view names are unaffected |
+| `WebMvcConfigurer#configureViewResolvers` / `#configureContentNegotiation` | Unsupported: the bridge ignored these callbacks, so custom `ViewResolver`s or media-type mappings had no effect | Bridged through `WebMvcConfigurerBridge` and now participate in view resolution and content negotiation (`SpringViewResolverAdapter` / `ContentNegotiationConfigurer`). **Migration**: review callback configurations that were previously ignored and confirm `ViewResolver` order and `mediaTypes`/`ignoreAcceptHeader`/`favorParameter` settings behave as intended |
+| `BaseWebServerHttpResponse` fields `handled` / `committed` / `streaming` / `streamCompleted` | `protected AtomicBoolean` (`streaming` / `streamCompleted` were `protected final`), so external subclasses could call `get/set/compareAndSet` directly | Changed to `protected volatile int` (`handled` / `committed` / `streamCompleted`) and `protected volatile boolean` (`streaming`), with a new `protected void markStreaming()`; CAS/visibility semantics are unchanged. **Migration**: external subclasses must stop accessing the fields directly and use `isHandled()`/`setHandled()`/`resetHandled()`, `isCommitted()`/`setCommitted()`, `isStreaming()`/`markStreaming()`, `markStreamCompleted()`/`isStreamCompleted()`; subclasses that never touch these fields need no change |
+| `PerfWebRequest#getParameterMap()` / `getParameterValues(String)` | Returned a fresh mutable `HashMap` copy and fresh `String[]` arrays on every call (missing parameters returned a new empty array) | `getParameterMap()` reuses the request-scoped cached unmodifiable map (with shared value arrays) when `WebServerHttpRequest#getParameterMapArray()` is available, falling back to a copy otherwise; `getParameterValues(String)` still copies the requested parameter and returns a shared empty array for missing parameters. **Migration**: treat returned values as read-only and copy before mutation; custom `WebServerHttpRequest` implementations must keep `getParameterMapArray()` consistent with `getParameterMap()` |
+| `PerfWebExchange.exchangeAttrs` (protected) | `protected final Map<String, Object>` eagerly initialized as an empty `HashMap`, always non-null | Now a lazily created `protected Map<String, Object>` that is `null` until first accessed through `getAttributeMap()` / `getAllAttributeNames()` / `setAttributeValue()` etc.; `getAttributeValue()` / `containsAttribute()` / `getAttributeCount()` treat it as empty when not created. **Migration**: external subclasses must not read/write the field directly; use `getAttributeMap()` / `getAttributeValue()` / `setAttributeValue()` / `removeAttribute()` |
+| Template modification detection with `spring.beetl.cache=true` | `ClasspathResourceLoader.autoCheck` was enabled by default; every `getTemplate` called `Resource#isModified` (`File.lastModified`), so a replaced `.btl` file was automatically reloaded without clearing the cache | `cache=true` now disables `autoCheck`, while `cache=false` keeps automatic detection; replacing/modifying templates at runtime requires `BeetlViewResolver#invalidateCache()` (or `ViewResolverRegistry#invalidateViewCaches()`), or setting `spring.beetl.cache=false`. **Migration**: projects relying on automatic hot reload should use `cache=false` or explicitly clear the view cache after publishing templates |
+| Runtime implementation type of `WebServerHttpResponse#getBody()` | returned Netty `ByteBufOutputStream`, with extra `DataOutput` methods (`writeInt` / `writeUTF`, etc.) and `writtenBytes()` / `buffer()` | returns the lightweight `LightweightByteBufOutputStream`, guaranteeing only the `OutputStream` contract (`write` / `flush` / `close`; `close()` does not release the buffer and `flush()` is a no-op). The declared return type is still `OutputStream`, and framework/Jackson write paths are unaffected. **Migration**: do not cast to `ByteBufOutputStream` or rely on `DataOutput` / `writtenBytes()` / `buffer()`; code using only `OutputStream` needs no change, and callers needing Netty-specific extensions should use a `ByteBuf` output stream directly |
 
 ---
 ## [2.7.9] - 2026-12-25
@@ -95,6 +107,7 @@
 | `WebServerInitializedEventAutoConfiguration#webServerInitializedEventPublisher(NettyHttpServer, ApplicationContext)` | public factory method building an event publisher that listened for `ApplicationReadyEvent` | the method remains, but its signature is now `(ApplicationContext)` and the returned listener listens for `NettyServerStartedEvent` (the server is taken from the event), so publication moves earlier to port binding. **Migration**: drop the `NettyHttpServer` argument at direct call sites; listening for `WebServerInitializedEvent` is enough, and it is now published earlier and more accurately |
 
 ---
+
 ## [2.7.8] - 2026-11-26
 | Item | Old behaviour | New behaviour |
 |---|---|---|
@@ -364,26 +377,6 @@ already-accepted requests, but they **reject requests/responses that used to pas
 ---
 
 ## [3.5.7] - 2026-10-08
-> **Why this version carries breaking changes in a minor release**: this list was drafted for "the next major
-> version", but ships as **3.5.7** (a minor) - breaking changes inside a minor release are a **deliberate
-> one-time exception** (the alignment work done between 3.5.6 and 3.5.7). On master / 4.1.x that exception is
-> registered item-by-item as an exemption for the binary-compatibility gate (japicmp); the rationale is in the
-> comments around the japicmp configuration in those branches' root `pom.xml` (2.7.x does not run that gate).
-> **From here on, any new incompatibility on master / 4.1.x fails the gate.**
->
-> Companion workstream: `docs/feature/config-alignment-springmvc-tomcat.md` (that directory is gitignored and
-> kept locally only).
-
-### Background
-
-During the `config-alignment` workstream (P0/P1) the framework gained a set of standard configuration keys
-aligned with Spring Boot / Tomcat, and for a while kept the old keys as aliases (double read: new key first,
-old key as fallback).
-
-The decision was to **stop carrying historical compatibility**: the old keys are **removed outright** in this
-release, keeping only the Boot-aligned names. This file is the release's "breaking changes list" for upgraders.
-
----
 
 ### 1. P0 removals
 
@@ -514,13 +507,12 @@ an observable behaviour change:
   extension-point signatures); they ship with the same release as the configuration migration and need to be assessed together.
 - A project that did not migrate the old keys starts with the defaults (no error, the old configuration silently
   stops applying); after upgrading, confirm through logs or tests that the configuration took effect.
-- If a code example (`spring-web-examples`) still uses an old key, it needs updating too (see the corresponding PR).
+- If a code example (`spring-web-examples`) still uses an old key, it needs updating too.
 
 ---
 ### 7. Behaviour and API changes (not config keys, same release)
 
-> Not directly related to the key migration, but to be assessed together with it. Everything here landed in the
-> "E2E-driven protocol alignment" batch; the commit hashes are in the listed "related commits".
+> Not directly related to the key migration, but to be assessed together with it.
 
 #### 7.1 Response framing: `flush(true)` became progressive chunked output
 
@@ -530,14 +522,12 @@ an observable behaviour change:
 
 - Impact: code and load scripts that rely on the old semantics (a `Content-Length` after committing, or "no more writes after commit") need adjusting.
 - Migration: use `flush(false)` for a one-shot commit; use `flushChunked()` for progressive output of unknown length, with the framework's `endStream()` finishing it.
-- Related commits: `41f4e785`
 
 #### 7.2 Servlet `PrintWriter`: `print/println` no longer auto-commit (matching Tomcat `autoFlush=false`)
 
 - Old behaviour: `getWriter().println(...)` committed the response immediately (`autoFlush=true`).
 - New behaviour: `println` **does not commit**; only an explicit `flush()` / `flushBuffer()` / `getOutputStream().flush()` commits. The first write marks the response as taken over by the application; the framework still commits while finishing, so nothing is lost.
 - Migration: code that relied on `println` to drive the commit (hand-rolled streaming loops) must call `flush()` explicitly.
-- Related commits: `10a0f9d0`
 
 #### 7.3 Extension-point signature changes (source-level incompatible)
 
@@ -551,13 +541,12 @@ an observable behaviour change:
 
 | Item | Old behaviour | New behaviour |
 |---|---|---|
-| `WebServerHttpRequest` gained `getURI()` / `getRemoteAddress()` / `getLocalAddress()` | - | **Added (abstract methods, not `default`)**. ⚠️ Code that implements this interface outside the framework **must implement** all three or it will not compile (source-level incompatible); `BaseWebServerHttpRequest` also narrows the visibility of its `attributes` field. Reported by japicmp against the released 3.5.6. Related commit: `553bd0ee` |
-| `ListenableFutureAdapter`: `public` no-arg constructor, `isAvailable()`, extendability | constructor made `private`, `isAvailable()` removed, class marked `final` | the class is demoted from a public extension point to a **framework-internal helper**: code that extends it or calls `new` on it is out of luck. **`ListenableFuture` return-value support itself remains** (through `ListenableFutureReturnValueResolver` + `isAssignableFrom`/`isInstance`). Part of the Spring Boot 4 compat-layer cleanup. Related commit: `8f51de19` |
-| compat-layer classes `ResponseStatusExceptionAdapter` (with `getHeaders(ResponseStatusException)`, its constructor and superclass) and `MediaTypeUtils` (with `compareSpecificity` / `sortBySpecificity`, its constructor, `APPLICATION_STREAM_JSON` and the two `COMPARATOR` constants) | - | **Removed entirely**. `master` converged on pure Spring Boot 3.5.x, so the Spring Boot 4 / Spring Framework 7 compatibility layer is gone (the `WebHttpHeaders` version branches, the MethodHandle calls and so on with it). Code that needs MediaType ordering should use the comparator built into `org.springframework.http.MediaType`. Related commit: `8f51de19` |
+| `WebServerHttpRequest` gained `getURI()` / `getRemoteAddress()` / `getLocalAddress()` | - | **Added (abstract methods, not `default`)**. ⚠️ Code that implements this interface outside the framework **must implement** all three or it will not compile (source-level incompatible); `BaseWebServerHttpRequest` also narrows the visibility of its `attributes` field. Reported by japicmp against the released 3.5.6. |
+| `ListenableFutureAdapter`: `public` no-arg constructor, `isAvailable()`, extendability | constructor made `private`, `isAvailable()` removed, class marked `final` | the class is demoted from a public extension point to a **framework-internal helper**: code that extends it or calls `new` on it is out of luck. **`ListenableFuture` return-value support itself remains** (through `ListenableFutureReturnValueResolver` + `isAssignableFrom`/`isInstance`). Part of the Spring Boot 4 compat-layer cleanup. |
+| compat-layer classes `ResponseStatusExceptionAdapter` (with `getHeaders(ResponseStatusException)`, its constructor and superclass) and `MediaTypeUtils` (with `compareSpecificity` / `sortBySpecificity`, its constructor, `APPLICATION_STREAM_JSON` and the two `COMPARATOR` constants) | - | **Removed entirely**. the mainline targets pure Spring Boot 3.5.x, so the Spring Boot 4 / Spring Framework 7 compatibility layer is gone (the `WebHttpHeaders` version branches, the MethodHandle calls and so on with it). Code that needs MediaType ordering should use the comparator built into `org.springframework.http.MediaType`. |
 
 - Note: the methods `WebServerHttpResponse` gained (`flushChunked`/`endStream`/`isStreaming`/`markStreamCompleted`/`setBeforeCommit`) are all `default` and require **no** change to existing implementations. **Exception**: `markStreamCompleted` later changed from `void` to `boolean` (preemptive ownership of the terminating chunk, see 7.10) - implementations that override it must follow the signature (returning `true` means this call won the write).
 - Migration: code that overrides or calls the methods above follows the new signatures.
-- Related commits: `41f4e785`, `e6cdab8d`
 
 #### 7.4 Conditional requests and error-body exposure tightened
 
@@ -571,14 +560,12 @@ an observable behaviour change:
 | `If-Range` mismatch | - | the `Range` is ignored and the full entity returned (never a fragment inconsistent with the new entity) |
 
 - Impact: client / CDN cache behaviour and error bodies change (more standards-conformant).
-- Related commits: `f1bba5f9`, `e6cdab8d`
 
 #### 7.5 New: `Accept-Ranges` and multi-range requests (`multipart/byteranges`)
 
 - Static resources now advertise `Accept-Ranges: bytes`; a single range → `206` + `Content-Range` (unsatisfiable → `416` + `Content-Range: bytes */len`); multiple ranges → `206` + `Content-Type: multipart/byteranges; boundary=...` (previously multi-range fell back to the whole entity); gated by `If-Range` (strong entity-tag comparison / HTTP date).
 - Streaming responses of known length now use a `Content-Length` frame (previously always chunked, which made Netty silently drop a preset `Content-Length`).
 - New protective key `server.http.max-ranges`: the **effective limit is min(this value, 100)** - the `Range` header is parsed by Spring's `HttpRange`, which throws `Too many ranges` above 100 ranges (and the framework then ignores the header as "Range unavailable"), so this key is for **tightening below 100** (e.g. allowing only `2` ranges); setting it above 100 does not relax anything. `0` = no multi-range, a negative value = this layer adds no limit. Over the limit the `Range` header is ignored per RFC 9110 §14.2 and the whole entity is returned - the range count is **not** truncated (that would hand the client a representation it did not ask for), and `416` is **not** returned (the request itself is valid).
-- Related commits: `e6cdab8d`, `f1bba5f9`, `ead49073` (the limit was added in this batch)
 
 #### 7.6 Timeouts, error-body negotiation and same-connection serialisation
 
@@ -596,7 +583,6 @@ an observable behaviour change:
 | `spring.servlet.multipart.enabled=false` | the multipart aggregator was installed anyway | not installed (`getParts` reports "not a multipart request" as the spec says) |
 | `*.ms` / `*.us` / `*.ns` duration suffixes | `parseDurationMillis` matched the `s` branch first, so `500ms` parsed as `500m` and threw | multi-character suffixes match first; `ms` / `us` / `ns` work |
 
-- Related commits: `efba12d7`, `b246675f`, `d1c30851`, `267359b7`, `2f505e2f`
 
 #### 7.7 Error mapping for sessions, redirects and conditional requests
 
@@ -610,7 +596,6 @@ an observable behaviour change:
 | `server.servlet.encoding.charset` | only used to "prevent the application from overriding it", never as the container default | becomes the **default encoding** of the request/response adapters (re-applied after a Filter wrapper rebinds them; `force-*` semantics unchanged) |
 | `isRequestedSessionIdFromCookie()` / `isRequestedSessionIdFromURL()` | the former decided from "id is non-null" (counting a fallback newly created session as cookie-sourced); the latter was always `false` | both reflect the id's **real origin** (Cookie / URI) |
 
-- Related commits: `56b16d40`, `85b98205`, `64de3eef`, `ff33fe73` (`9b1d361a` locks them with E2E, 47 cases)
 
 #### 7.8 Management port, forwarding semantics and other behaviour adjustments
 
@@ -618,7 +603,7 @@ an observable behaviour change:
 |---|---|---|
 | HTTP/2 and request-body limits on the management port | reused main-server keys (`server.http2.enabled`, `server.http.max-content-length`) | dedicated keys `management.server.http2.enabled`, `management.server.max-content-length` (the prefix no longer borrows the main server's) |
 | management port equal to the main port | treated as a conflict - **blocking startup** - even when either was the random port (`0`) | conflicts only when both are explicitly configured to the **same non-zero** port |
-| `RequestDispatcher.forward` | cleared written response headers and **forced status 200** | only resets the buffer (discarding the uncommitted body): written headers and status are **kept** (as the Servlet spec requires); also fixes the swapped `FORWARD_SERVLET_PATH`/`FORWARD_PATH_INFO` and strips the leading `?` from `FORWARD_QUERY_STRING` |
+| `RequestDispatcher.forward` | cleared written response headers and **forced status 200** | only resets the buffer (discarding the uncommitted body): written headers and status are **kept** (as the Servlet spec requires); also fixes the swapped `FORWARD_SERVLET_PATH`/`FORWARD_PATH_INFO`, strips the leading `?` from `FORWARD_QUERY_STRING`, and adds `FORWARD_MAPPING` (Servlet 4.0+, an `HttpServletMapping`) |
 | `RequestDispatcher.include` | `INCLUDE_REQUEST_URI` stored the **original request** URI (inconsistent with the target `INCLUDE_SERVLET_PATH`); `INCLUDE_QUERY_STRING` stored the full URI (e.g. `/original?page=1`, including the path and `?`); `INCLUDE_SERVLET_PATH` kept `?` when the path had a query; `INCLUDE_MAPPING` was never set; `INCLUDE_*` attributes lingered after include returned | `INCLUDE_REQUEST_URI` = contextPath + target path; `INCLUDE_SERVLET_PATH` uses the path without the query; `INCLUDE_QUERY_STRING` stores only the query string (the target path's query takes precedence, otherwise the original request's; the attribute is removed when absent); adds `INCLUDE_MAPPING` (Servlet 4.0+, an `HttpServletMapping`); include now restores all six `INCLUDE_*` values on exit (including the exception path), so nested includes get the outer values back and nothing lingers |
 | non-`void` method returning `null` | not marked handled → the response was never flushed (the client waited until timeout) | treated as a completed response with no body and marked handled (`void` methods unchanged) |
 | plain `HandlerInterceptor` bean (`spring-web-mvc-support`) | registered globally automatically | **no longer** registered automatically (matching Spring MVC): register through `addInterceptors` or declare a `MappedInterceptor` (which also avoids the same instance being registered twice and running twice) |
@@ -632,7 +617,6 @@ an observable behaviour change:
 | `WebSocketSession#getHandshakeHeaders()` | returned a custom `SpringHeadersAdapter` (case-sensitive; writes such as `add` were silently dropped) | returns a standard `HttpHeaders` (case-insensitive, multi-value writes work); `SpringHeadersAdapter` removed |
 | `@WebFilter`'s `urlPatterns` | read without proxy/inherited sources → silently promoted to a global filter | looked up with `findMergedAnnotation` along superclasses and interfaces; `urlPatterns` really restricts the path |
 
-- Related commits: `df3c238f`, `89385c3d`, `a1b0a509`, `756f31f8`, `1b1f33b3` (`54069908`, `e33d4a9b` lock them with E2E)
 
 #### 7.9 Framing and Servlet reset semantics
 
@@ -642,7 +626,6 @@ an observable behaviour change:
 | `resetBuffer()` / `reset()` on a committed response | silently cleared the buffer, so callers thought they could take back what had already been sent | throws `IllegalStateException` (Servlet spec §5.6); `forward` / `sendRedirect` check `isCommitted` first and are unaffected |
 | `resetBuffer()` versus the Writer's encoding buffer | only the body buffer was cleared → content "written but not flushed" stayed in the encoding buffer and was flushed out by the before-commit callback, so the **discard semantics did not hold** | the encoding buffer is flushed into the body buffer before clearing, making the discard semantics real |
 
-- Related commits: `e8e16f87`, `890f4345` (`09ddf4bc`, `335c8a17`, `a567726c`, `f68dd351` lock them with E2E)
 
 #### 7.10 Async / SSE lifecycle and reference counting
 
@@ -657,7 +640,6 @@ an observable behaviour change:
 | writing a response body after the exchange ended | kept allocating pooled buffers (whose content could never be written) → ByteBuf leak | `getBuf()` logs **ERROR** and returns an **unpooled** discard buffer; when committed, `flushChunked`/`writeAndFlush` refuse to write and **release that buffer in place** (with a warning) |
 | return value is a reactive type with no resolver claiming it | silently "200 + empty body" (the hardest degradation to diagnose) | logs a **WARN** about the missing `ReactiveAdapter` (most common cause: reactor not on the classpath) |
 
-- Related commits: `fe722450`, `685eaa0c`, `61003c38`, `66204e80`, `11c3ae53` (`219f28a0`, `ebba0f80`, `03f820aa`, `4d838675`, `91d495ad`, `dad4294c`, `249efc50`, `0a346fa2` lock them with E2E / contract tests)
 
 #### 7.11 Observable changes from the performance work (JFR-driven, equivalence first)
 
@@ -671,8 +653,7 @@ an observable behaviour change:
 | when the response timeout is armed | a timer was armed at the start of every request | armed **on demand** (as a fallback when a synchronous section ends uncommitted, or while waiting on async/streaming): a synchronous request that committed on the event loop no longer produces a schedule/cancel pair, and **streaming responses longer than `server.http.timeout` no longer log the "committed, refusing to write" WARN** (pure noise removal, no content rewritten) |
 | `spring.mvc.publish-request-handled-events` default | `true` (publishing `ServletRequestHandledEvent` on every completed request) | **`false`** (**deliberately off in this project**, Boot's default is the opposite, `true`: the event is of no real use to most applications and publishing it per request is pure overhead). Applications that rely on it for monitoring/auditing must **enable it explicitly** (see the configuration reference) |
 
-- Equivalence evidence (JFR numbers are in the individual commits): `@RequestParam` fast path **-21% CPU samples per request**, **-8.8%** allocations per GET; fast-path eligibility is decided **at construction** (an earlier "exceed the threshold mid-lookup and fall back" variant could be bypassed by an early return and defeat the hash-DoS defence; a regression test caught it); `canDeserialize` probing is cached per `mappingContext` (**constraint**: the default `ObjectMapper`'s capability set is treated as static, so changing it at runtime requires clearing both that key and `READ_JAVA_TYPE`/`WRITE_TYPE_SERIALIZABLE`; custom mappers are not cached, keeping the per-request switching semantics).
-- Related commits: `f515ae43`, `b6091749`, `bf1b88c8`, `59dc0ecb`, `21c3f8b1`, `2ec4e7c6`, `f3f9fa43`, `1708ed48`, `392747f8`, `d8c382cd`, `26281555`, `580ac83b`, `0254200d`, `5c3a23d2`
+- Implementation constraints and measured impact: `@RequestParam` fast path **-21% CPU samples per request**, **-8.8%** allocations per GET; fast-path eligibility is decided **at construction** (so a runtime fallback cannot bypass the hash-DoS defence); `canDeserialize` probing is cached per `mappingContext` (**constraint**: the default `ObjectMapper`'s capability set is treated as static, so changing it at runtime requires clearing both that key and `READ_JAVA_TYPE`/`WRITE_TYPE_SERIALIZABLE`; custom mappers are not cached, keeping the per-request switching semantics).
 
 #### 7.12 View layer: visible template changes and new extension points
 
@@ -685,7 +666,6 @@ an observable behaviour change:
 | session persistence and forced encoding | - | `server.servlet.session.persistent` / `.store-dir` / `.persistent-exclude` (JDK serialization, one file per session, `transient` attributes are not written); `server.servlet.encoding.force` / `.force-request` / `.force-response` |
 | configuration-centre refresh | a change needed a restart to take effect | listens for `EnvironmentChangeEvent` (**by class name**, so no compile-time Spring Cloud dependency) → clears the framework property cache; `WebContext.refreshProperties()` can also be called manually. A failed refresh keeps the old value per field (see 7.11) |
 
-- Related commits: `e6088584`, `30d1bf12`, `6aa5bd5f`, `9b6779ac`, `4f7ebbbf`, `24d4f768`
 
 ---
 

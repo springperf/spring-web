@@ -2,17 +2,16 @@
 
 > [English Version](en/breaking-changes.md)
 
-> 本文件是**跨版本、跨分支的累积台账**，不属于某一个版本或分支：`2.7.x` / `master` / `4.1.x` 三分支同步维护同一份内容。
-> 任何版本引入不兼容变更，都在文末**新增一节**，并在上面的版本索引里登记一行。每个版本的**全量**条目（含新特性与修复）见 `CHANGELOG.md`。
+> 本文件按版本累积记录**升级时必须动手**的破坏性变更：移除、改名、签名或可见性变更、语义收紧。
+> 每条都给出**迁移动作**，或说明**为何无需迁移**；各版本的完整变更（含新特性与修复）见 `CHANGELOG.md`。
 >
-> - **收录范围**：升级会让使用者**必须动手**的条目 —— 移除、改名、签名或可见性变更、语义收紧；新特性与常规修复不收。
-> - **登记要求**：每条要么给出**迁移动作**，要么说明**为何无需迁移**。被二进制兼容门禁判为破坏的有意变更须在本文件里逐条对应；门禁配置与报告口径见各分支的 `CONTRIBUTING.md` 与根 `pom.xml`（`2.7.x` 当前不运行该门禁）。
-> - **版本号与日期**以 `CHANGELOG.md` 为准；节标题带版本号，引用请用版本号描述，不要依赖中文序号（序号会随版本重排）。
+> - **版本号与日期**以 `CHANGELOG.md` 为准；引用请用版本号描述，不要依赖中文序号（序号会随版本重排）。
 
 ## 版本索引
 
 | 版本 | 日期 | 主题 |
 |------|------|------|
+| **4.1.9** | 2026-12-28 | 同步 3.5.9 变更到 Boot 4.1 / Spring 7 / Jackson 3 基线；派发类型感知 Filter 链与动态 Filter 派发声明、JSP 文件映射、`forward:` 视图与 Flash/RedirectAttributes、Spring MVC 视图/内容协商桥接；异步与 Filter 签名、响应状态字段与输出流契约调整 |
 | **2.7.9** | 2026-12-25 | 将 master 3.5.9 同步到 Boot 2.7 / javax 基线：派发类型感知 Filter 链与动态 Filter 派发声明、JSP 文件映射、`forward:` 视图与 Flash/RedirectAttributes、Spring MVC 视图/内容协商桥接；异步与 Filter 签名、视图后缀、响应状态字段与输出流契约调整 |
 | **3.5.9** | 2026-12-24 | 派发类型感知的 Filter 链与动态 Filter 派发声明、`forward:` 视图与 Flash/RedirectAttributes、Spring MVC 视图/内容协商桥接；视图后缀与协商模板命名对齐 Spring MVC，异步与 Filter 部分公开签名调整；响应基类受保护状态字段、请求/交换属性只读与懒创建契约调整 |
 | **4.1.8** | 2026-11-27 | 同步 3.5.8 变更到 Boot 4.1 基线（并新增 Boot 4.2 可选兼容）；Servlet 规范语义收紧、动态注册生效、批处理默认 2ms 攒批窗口、重复 `startAsync` 与日期头解析抛异常 |
@@ -22,6 +21,23 @@
 | **3.5.7** | 2026-10-08 | 配置键对齐 Spring Boot / Tomcat：移除旧配置键别名，扩展点签名与兼容层类调整 |
 | **2.7.6** | 2026-09-10 | 模块拆分（`spring-web-support` → `spring-web-servlet` + `spring-web-mvc-support`）、`redirect:` 语义收紧、视图解析失败不再静默、生产级 Netty / 线程池默认值 |
 | **2.7.4** | 2026-08-06 | `JsonConverter` 接口新增抽象方法 `toJsonBytes(Object)` |
+
+---
+## [4.1.9] - 2026-12-28
+| 项 | 旧行为 | 新行为 |
+|---|---|---|
+| `AsyncSupportUtils.WEB_ASYNC_REQUEST_ATTRIBUTE` | `public static final RequestAttribute<PerfAsyncWebRequest>`，外部可直接读写异步持有者 | 改为私有，不再对外暴露；新增 `getAsyncWebRequestOrNull(WebServerHttpRequest)` 只读查询（未进入异步返回 `null`）。**迁移**：改用 `getAsyncWebRequestOrNull` / `isAsyncRequest`；不要依赖内部属性常量 |
+| `DispatcherHandler.asyncDispatch(WebServerHttpRequest, WebServerHttpResponse, Object)` | public 三参方法，直接传入并发结果并同步写回 | 改为 `asyncDispatch(WebServerHttpRequest, WebServerHttpResponse)`，并发结果从请求上已绑定的异步持有者读取；新增固定链末端 `asyncDispatchBody(WebServerHttpRequest, WebServerHttpResponse)`。**迁移**：调用方/子类覆写改为两参形式并确保结果已写入 `PerfAsyncWebRequest`；入口 `DispatcherHandler#asyncDispatch` 只在异步结果链内部使用 |
+| `ViewProperties.withoutSuffix(String, String)` | public 静态工具方法，供 Thymeleaf 去除已带后缀 | 方法移除；Thymeleaf 通过 `resolveResourceName` 按 `ContentTypeUtils.hasRecognizedFileExtension` 判定是否补后缀。**迁移**：外部若需去后缀请自行判空/判定后缀后截取，或直接传纯视图名 |
+| 动态 Filter 派发声明与 `isMatchAfter` | 仅支持 `REQUEST` 与追加链尾；非 `REQUEST` 或 `isMatchAfter=false` 在注册时抛 `UnsupportedOperationException`；`@WebFilter(dispatcherTypes=...)` 不生效 | 支持 `REQUEST`/`FORWARD`/`INCLUDE`/`ASYNC` 逐类型映射及 `isMatchAfter` 前插/后插；`ERROR` 仍不支持并在登记时抛 `UnsupportedOperationException`；`setAsyncSupported` 仍为全局开关（映射 `ASYNC` 时告警）。**迁移**：去掉含 `ERROR` 的声明；检查 `isMatchAfter=false` 的链序与 `@WebFilter` 声明的派发类型，确保与预期执行范围一致 |
+| Servlet Filter 在框架异步结果链的参与 | 4.1.8 异步结果写回直接由 `DispatcherHandler#asyncDispatch` 处理，不经过 Filter 链 | 异步结果链改由 `WebFilterRegistry#doAsyncFilter` 执行：Servlet Filter 适配器默认参与（不受声明的 `dispatcherTypes` 影响），原生 `WebFilter` 默认不参与。**迁移**：确认现有 Servlet Filter 可重复用于异步结果写回且幂等；不希望参与的过滤逻辑改写为原生 `WebFilter` 并覆盖 `runOnAsyncResultDispatch()` 返回 `false` |
+| Thymeleaf 视图后缀与协商模板命名 | 带可识别扩展名的视图名（如 `home.json`）会因引擎二次拼后缀/存在性探测不一致，协商相关命名未统一 | 带可识别扩展名（`.html`/`.json`/`.js`/`.css`/`.xml` 等）的视图名按原名解析、不再追加 `spring.thymeleaf.suffix`；内容协商模板按「视图名.扩展名」定位（如 `templates/home.json`），模板模式按最终扩展名决定。**迁移**：若此前依赖 `home.json.html` 之类文件或非标准扩展名写法，将模板改名为对应完整视图名文件；普通无后缀视图名行为不变 |
+| `WebMvcConfigurer#configureViewResolvers` / `#configureContentNegotiation` | 不支持：桥接层忽略这些回调，自定义 `ViewResolver` 或媒体类型映射不生效 | 通过 `WebMvcConfigurerBridge` 桥接并实际参与视图解析与内容协商（`SpringViewResolverAdapter` / `ContentNegotiationConfigurer`）。**迁移**：检查项目中原本可能被忽略的这两个回调配置，确认其 `ViewResolver` 顺序与 `mediaTypes`/`ignoreAcceptHeader`/`favorParameter` 设置符合预期 |
+| `BaseWebServerHttpResponse` 的 `handled` / `committed` / `streaming` / `streamCompleted` 字段 | `protected AtomicBoolean`（`streaming` / `streamCompleted` 为 `protected final`），外部子类可直接调用 `get/set/compareAndSet` | 改为 `protected volatile int`（`handled` / `committed` / `streamCompleted`）与 `protected volatile boolean`（`streaming`），新增 `protected void markStreaming()`；并发 CAS/可见性语义不变。**迁移**：外部子类不要直接访问字段，改用 `isHandled()`/`setHandled()`/`resetHandled()`、`isCommitted()`/`setCommitted()`、`isStreaming()`/`markStreaming()`、`markStreamCompleted()`/`isStreamCompleted()`；仅继承且不直接访问字段的代码无需修改 |
+| `PerfWebRequest#getParameterMap()` / `getParameterValues(String)` | 每次返回新的可变 `HashMap` 副本与独立 `String[]` 数组（缺失参数返回新的空数组） | `getParameterMap()` 在 `WebServerHttpRequest#getParameterMapArray()` 可用时直接复用请求级缓存的不可修改 Map（值数组共享），不可用时仍回退副本；`getParameterValues(String)` 仍按参数复制，缺失值返回共享空数组。**迁移**：按只读使用返回值，需要修改时自行复制；自定义 `WebServerHttpRequest` 需保证 `getParameterMapArray()` 与 `getParameterMap()` 的键值一致 |
+| `PerfWebExchange.exchangeAttrs`（protected） | `protected final Map<String, Object>`，构造期即创建空 `HashMap`，始终非 null | 改为懒创建的 `protected Map<String, Object>`，首次通过 `getAttributeMap()` / `getAllAttributeNames()` / `setAttributeValue()` 等访问前为 `null`；`getAttributeValue()` / `containsAttribute()` / `getAttributeCount()` 在未创建时按空处理。**迁移**：外部子类不要直接读写该字段，改用 `getAttributeMap()` / `getAttributeValue()` / `setAttributeValue()` / `removeAttribute()` |
+| `spring.beetl.cache=true` 时的模板修改检查 | `ClasspathResourceLoader.autoCheck` 默认开启，每次 `getTemplate` 调用 `Resource#isModified`（`File.lastModified`），替换 `.btl` 文件后无需清缓存即可自动重新加载 | `cache=true` 时关闭 `autoCheck`，`cache=false` 保留自动检测；运行期替换/热改模板需调用 `BeetlViewResolver#invalidateCache()`（或 `ViewResolverRegistry#invalidateViewCaches()`），或设置 `spring.beetl.cache=false`。**迁移**：依赖自动热加载的项目改用 `cache=false`，或在模板发布后显式清理视图缓存 |
+| `WebServerHttpResponse#getBody()` 运行期实现类型 | 返回 Netty `ByteBufOutputStream`，额外提供 `DataOutput` 方法（`writeInt` / `writeUTF` 等）以及 `writtenBytes()` / `buffer()` | 返回轻量 `LightweightByteBufOutputStream`，仅保证 `OutputStream` 的 `write` / `flush` / `close` 契约（`close()` 不释放 buffer，`flush()` 无操作）；方法签名仍为 `OutputStream`，框架及 Jackson 写出路径不受影响。**迁移**：不要强转 `ByteBufOutputStream` 或依赖 `DataOutput` / `writtenBytes()` / `buffer()`；只需要 `OutputStream` 的代码无需修改，需要 Netty 扩展能力时自行管理 `ByteBuf` 输出流 |
 
 ---
 ## [2.7.9] - 2026-12-25
@@ -88,6 +104,7 @@
 | `WebServerInitializedEventAutoConfiguration#webServerInitializedEventPublisher(NettyHttpServer, ApplicationContext)` | public 工厂方法，构造监听 `ApplicationReadyEvent` 的事件发布器 | 方法仍在，签名改为 `(ApplicationContext)`，返回的监听器改监听 `NettyServerStartedEvent`（服务器从事件中取），发布时机提前到端口绑定后。**迁移**：直接调用该方法的地方去掉 `NettyHttpServer` 参数；监听 `WebServerInitializedEvent` 即可，发布时机只会更早、更准 |
 
 ---
+
 ## [2.7.8] - 2026-11-26
 | 项 | 旧行为 | 新行为 |
 |---|---|---|
@@ -352,22 +369,6 @@
 ---
 
 ## [3.5.7] - 2026-10-08
-> **这一版为何在 minor 里包含不兼容变更**：本清单原按「下一个主版本（major）」起草，实际随 **3.5.7**（minor）
-> 发布 —— 即在 minor 版本内容纳不兼容变更，属**一次性的有意例外**（3.5.6→3.5.7 期间的对齐工作）。
-> 该例外在 master / 4.1.x 已逐条登记为二进制兼容门禁（japicmp）的豁免项，依据见对应分支根 `pom.xml` 的注释（`2.7.x` 当前不运行该门禁）；
-> **此后在 master / 4.1.x 新增任何不兼容都会让门禁失败**。
->
-> 配套专项：`docs/feature/config-alignment-springmvc-tomcat.md`（该目录 gitignored，仅本地维护）。
-
-### 背景
-
-在 `config-alignment` 专项（P0/P1）中，框架新增了一批对齐 Spring Boot / Tomcat 的标准配置键，
-并一度保留了旧键作为别名（双读：新键优先、旧键回退）。
-
-经决策：**不再考虑历史兼容**，旧键在本次发布中**直接移除**，仅保留对齐 Boot 的命名。
-本文件即发布用的「不兼容变更清单」，供升级参考。
-
----
 
 ### 一、P0 移除项
 
@@ -495,7 +496,7 @@
 
 ### 七、行为与 API 变更（非配置键，同一次发布）
 
-> 与配置键迁移无直接关系，但需一并评估。条目均落地于「E2E 驱动协议对齐」批次（括号内为提交号）。
+> 与配置键迁移无直接关系，但需一并评估。
 
 #### 7.1 响应分帧：`flush(true)` 由「一次性」改为 chunked 渐进式
 
@@ -505,14 +506,12 @@
 
 - 影响：依赖旧语义（提交后能拿到 `Content-Length`、或提交后不可再写）的代码与压测脚本需调整。
 - 迁移：要一次性提交改用 `flush(false)`；要渐进式且长度未知用 `flushChunked()`，收尾由框架 `endStream()` 处理。
-- 相关提交：`41f4e785`
 
 #### 7.2 Servlet `PrintWriter`：`print/println` 不再自动提交（对齐 Tomcat `autoFlush=false`）
 
 - 旧行为：`getWriter().println(...)` 立即提交响应（`autoFlush=true`）。
 - 新行为：`println` **不提交**，仅显式 `flush()` / `flushBuffer()` / `getOutputStream().flush()` 提交；首次写入即标记「业务已接管响应」，框架收尾仍会提交，内容不会丢。
 - 迁移：依赖 `println` 推动提交的代码（自建流式循环等）改为显式 `flush()`。
-- 相关提交：`10a0f9d0`
 
 #### 7.3 扩展点签名变更（源码级不兼容）
 
@@ -526,12 +525,11 @@
 
 | 项 | 旧行为 | 新行为 |
 |---|---|---|
-| `WebServerHttpRequest` 新增 `getURI()` / `getRemoteAddress()` / `getLocalAddress()` | **新增（抽象方法，非 `default`）** | ⚠️ 自行实现该接口的代码（框架外实现类）**必须补实现**这三个方法，否则编译不过（源码级不兼容）；`BaseWebServerHttpRequest` 同时把 `attributes` 字段可见性收窄。由 japicmp 对真发布 3.5.6 的比对报出。相关提交：`553bd0ee` |
-| `ListenableFutureAdapter`：`public` 无参构造器、`isAvailable()`、可继承性 | 构造器收为 `private`、`isAvailable()` 删除、类标记 `final` | 该类由「公开扩展点」降级为**框架内部助手**：继承或直接 `new` 它的代码不可用。**`ListenableFuture` 返回值支持本身仍在**（经 `ListenableFutureReturnValueResolver` + `isAssignableFrom`/`isInstance`）。属 Spring Boot 4 兼容层清理。相关提交：`8f51de19` |
-| 兼容层类 `ResponseStatusExceptionAdapter`（含 `getHeaders(ResponseStatusException)`、构造器、父类）、`MediaTypeUtils`（含 `compareSpecificity` / `sortBySpecificity` / 构造器 / `APPLICATION_STREAM_JSON` 与两个 `COMPARATOR` 常量） | **已整体移除** | master 收敛为纯 Spring Boot 3.5.x，Spring Boot 4 / Spring Framework 7 兼容层不再保留（`WebHttpHeaders` 版本分支、MethodHandle 调用等一并移除）。需要 MediaType 排序的代码改用 `org.springframework.http.MediaType` 自带比较器。相关提交：`8f51de19` |
+| `WebServerHttpRequest` 新增 `getURI()` / `getRemoteAddress()` / `getLocalAddress()` | **新增（抽象方法，非 `default`）** | ⚠️ 自行实现该接口的代码（框架外实现类）**必须补实现**这三个方法，否则编译不过（源码级不兼容）；`BaseWebServerHttpRequest` 同时把 `attributes` 字段可见性收窄。由 japicmp 对真发布 3.5.6 的比对报出。 |
+| `ListenableFutureAdapter`：`public` 无参构造器、`isAvailable()`、可继承性 | 构造器收为 `private`、`isAvailable()` 删除、类标记 `final` | 该类由「公开扩展点」降级为**框架内部助手**：继承或直接 `new` 它的代码不可用。**`ListenableFuture` 返回值支持本身仍在**（经 `ListenableFutureReturnValueResolver` + `isAssignableFrom`/`isInstance`）。属 Spring Boot 4 兼容层清理。 |
+| 兼容层类 `ResponseStatusExceptionAdapter`（含 `getHeaders(ResponseStatusException)`、构造器、父类）、`MediaTypeUtils`（含 `compareSpecificity` / `sortBySpecificity` / 构造器 / `APPLICATION_STREAM_JSON` 与两个 `COMPARATOR` 常量） | **已整体移除** | 主线为纯 Spring Boot 3.5.x，Spring Boot 4 / Spring Framework 7 兼容层不再保留（`WebHttpHeaders` 版本分支、MethodHandle 调用等一并移除）。需要 MediaType 排序的代码改用 `org.springframework.http.MediaType` 自带比较器。 |
 - 注：`WebServerHttpResponse` 新增的方法（`flushChunked`/`endStream`/`isStreaming`/`markStreamCompleted`/`setBeforeCommit`）均为 `default`，**不要求**既有实现类改动。**例外**：`markStreamCompleted` 后来由 `void` 改为 `boolean`（抢占式「终止块写入权」，见 7.10）——覆写过该方法的实现需同步改签名（返回 `true` 表示本次调用赢得写入权）。
 - 迁移：覆写或调用上表方法的代码按新签名调整。
-- 相关提交：`41f4e785`、`e6cdab8d`
 
 #### 7.4 条件请求与错误体暴露语义收紧
 
@@ -545,14 +543,12 @@
 | `If-Range` 不匹配 | — | 忽略 `Range` 返回整实体（不返回与新版实体不一致的片段） |
 
 - 影响：客户端 / CDN 的缓存命中行为与错误体内容会变化（更规范）。
-- 相关提交：`f1bba5f9`、`e6cdab8d`
 
 #### 7.5 新增：`Accept-Ranges` 与多段 Range（`multipart/byteranges`）
 
 - 静态资源开始宣告 `Accept-Ranges: bytes`；单段 → `206` + `Content-Range`（不可满足 → `416` + `Content-Range: bytes */len`）；多段 → `206` + `Content-Type: multipart/byteranges; boundary=...`（此前多段回退整实体）；`If-Range` 门控（实体标签强比较 / HTTP 日期）。
 - 长度已知的流式响应改用 `Content-Length` 帧（此前一律 chunked，导致预设 `Content-Length` 被 Netty 静默移除）。
 - 新增防护键 `server.http.max-ranges`：**有效上限 = min(该值, 100)** —— `Range` 头由 Spring `HttpRange` 解析，超过 100 段会抛 `Too many ranges`（框架按「Range 不可用」忽略该头），故本键用于把上限**收紧到小于 100**（例如只允许 `2` 段），设成大于 100 不会放宽；`0`=禁止多段，负值=本层不额外限制。超限按 RFC 9110 §14.2 忽略 `Range` 返回整实体，**不截断段数**（截断会让客户端拿到与请求不符的表示）、也不回 `416`（请求本身合法）。
-- 相关提交：`e6cdab8d`、`f1bba5f9`、`ead49073`（上限为本次补充）
 
 #### 7.6 超时、错误体协商与同连接串行化
 
@@ -570,7 +566,6 @@
 | `spring.servlet.multipart.enabled=false` | 仍安装 multipart 聚合器 | 不安装（`getParts` 按规范报「非 multipart 请求」） |
 | `*.ms`/`*.us`/`*.ns` 时长写法 | `parseDurationMillis` 的 `s` 分支先匹配，`500ms` 被解析为 `500m` 而抛错 | 多字符后缀优先匹配，`ms`/`us`/`ns` 可正常使用 |
 
-- 相关提交：`efba12d7`、`b246675f`、`d1c30851`、`267359b7`、`2f505e2f`
 
 #### 7.7 会话、重定向与条件请求错误映射
 
@@ -584,7 +579,6 @@
 | `server.servlet.encoding.charset` | 仅用于"防止业务覆盖"，未作为容器默认值 | 作为请求/响应适配器的**默认编码**（Filter 包装 rebind 后重新应用；`force-*` 语义不变） |
 | `isRequestedSessionIdFromCookie()` / `isRequestedSessionIdFromURL()` | 前者按"id 非 null"判定（把回退的新建会话 id 也算作 Cookie 来源）；后者恒 `false` | 均反映 id 的**真实来源**（Cookie / URI） |
 
-- 相关提交：`56b16d40`、`85b98205`、`64de3eef`、`ff33fe73`（`9b1d361a` 为其 E2E 锁定，47 例）
 
 #### 7.8 管理端口、转发语义与其它行为调整
 
@@ -592,7 +586,7 @@
 |---|---|---|
 | 管理端口的 HTTP/2 与请求体上限 | 误用主服务器键（`server.http2.enabled`、`server.http.max-content-length`） | 独立键 `management.server.http2.enabled`、`management.server.max-content-length`（前缀不再借主服务器） |
 | 管理端口与主端口相同 | 任一为随机端口（`0`）时也判为冲突、**阻断启动** | 仅当两者都显式配置为**相同且非 0** 时才报冲突 |
-| `RequestDispatcher.forward` | 清空已写入的响应头并**强制状态 200** | 仅重置缓冲（丢弃未提交 body）：**保留**已写响应头与状态码（符合 Servlet 规范）；并修正 `FORWARD_SERVLET_PATH`/`FORWARD_PATH_INFO` 颠倒、`FORWARD_QUERY_STRING` 去掉前导 `?` |
+| `RequestDispatcher.forward` | 清空已写入的响应头并**强制状态 200** | 仅重置缓冲（丢弃未提交 body）：**保留**已写响应头与状态码（符合 Servlet 规范）；并修正 `FORWARD_SERVLET_PATH`/`FORWARD_PATH_INFO` 颠倒、`FORWARD_QUERY_STRING` 去掉前导 `?`、补上 `FORWARD_MAPPING`（Servlet 4.0+，值为 `HttpServletMapping`） |
 | `RequestDispatcher.include` | `INCLUDE_REQUEST_URI` 写**原始请求** URI（与目标路径的 `INCLUDE_SERVLET_PATH` 不自洽）；`INCLUDE_QUERY_STRING` 写入完整 URI（如 `/original?page=1`，含 path 与 `?`）；路径自带 query 时 `INCLUDE_SERVLET_PATH` 也带 `?`；`INCLUDE_MAPPING` 未设置；include 返回后 `INCLUDE_*` 仍残留 | `INCLUDE_REQUEST_URI` = contextPath + 目标路径，`INCLUDE_SERVLET_PATH` 用不含 query 的纯路径，`INCLUDE_QUERY_STRING` 只写纯查询串（目标路径自带 query 优先，否则沿用原始请求 query，无 query 时移除属性）；新增 `INCLUDE_MAPPING`（Servlet 4.0+，值为 `HttpServletMapping`）；include 结束（含异常）恢复 6 个 `INCLUDE_*` 旧值，嵌套 include 恢复外层值、不再残留 |
 | 非 `void` 方法返回 `null` | 不标记 handled → 响应永不 flush（客户端挂到超时） | 视为「无响应体的已完成响应」并标记 handled（`void` 方法行为不变） |
 | 普通 `HandlerInterceptor` Bean（`spring-web-mvc-support`） | 自动全局注册 | **不再**自动注册（与 Spring MVC 一致）：请经 `addInterceptors` 注册或声明 `MappedInterceptor`（也避免同一实例两路注册导致重复执行） |
@@ -606,7 +600,6 @@
 | `WebSocketSession#getHandshakeHeaders()` | 返回自研 `SpringHeadersAdapter`（大小写敏感，`add` 等写操作静默丢失） | 返回标准 `HttpHeaders`（大小写不敏感、多值可写）；`SpringHeadersAdapter` 已移除 |
 | `@WebFilter` 的 `urlPatterns` | 读注解不含代理/继承来源 → 静默升格为全局 Filter | 用 `findMergedAnnotation` 沿超类/接口查找；`urlPatterns` 真正限制路径 |
 
-- 相关提交：`df3c238f`、`89385c3d`、`a1b0a509`、`756f31f8`、`1b1f33b3`（`54069908`、`e33d4a9b` 为其 E2E 锁定）
 
 #### 7.9 分帧与 Servlet 重置语义
 
@@ -616,7 +609,6 @@
 | 已提交响应上的 `resetBuffer()` / `reset()` | 静默清空缓冲，调用方误以为能收回已发出的内容 | 抛 `IllegalStateException`（Servlet 规范 §5.6）；`forward` / `sendRedirect` 均先检查 `isCommitted`，不受影响 |
 | `resetBuffer()` 与 Writer 的编码缓冲 | 只清响应体缓冲 → 「写入后未 flush」的内容仍留在编码缓冲，提交前回调会把它们重新刷出，**丢弃语义失效** | 先把编码缓冲刷入响应体再清空，使 discard 语义真正生效 |
 
-- 相关提交：`e8e16f87`、`890f4345`（`09ddf4bc`、`335c8a17`、`a567726c`、`f68dd351` 为其 E2E 锁定）
 
 #### 7.10 异步 / SSE 生命周期与引用计数
 
@@ -631,7 +623,6 @@
 | 「交换已结束」后仍写响应体 | 继续分配池化缓冲（内容永远写不出去）→ ByteBuf 泄漏 | `getBuf()` 记 **ERROR** 并返回**非池化**丢弃缓冲；已提交时 `flushChunked`/`writeAndFlush` 拒绝写出并**就地释放**该缓冲（warn） |
 | 返回值是 reactive 类型但无解析器认领 | 静默「200 + 空 body」（最难排查的降级形态） | 打 **WARN** 提示缺 `ReactiveAdapter`（最常见原因：classpath 无 reactor） |
 
-- 相关提交：`fe722450`、`685eaa0c`、`61003c38`、`66204e80`、`11c3ae53`（`219f28a0`、`ebba0f80`、`03f820aa`、`4d838675`、`91d495ad`、`dad4294c`、`249efc50`、`0a346fa2` 为其 E2E / 契约锁定）
 
 #### 7.11 性能优化带来的可观测变化（JFR 驱动，等价性为主）
 
@@ -644,8 +635,7 @@
 | 响应超时装配时机 | 每个请求开始即装配定时器 | **按需装配**（同步段结束仍未提交时兜底，异步/流式等待时装配）：eventloop 同步且已提交的请求不再产生一次 schedule/cancel；**长于 `server.http.timeout` 的流式响应不再出现「已提交拒绝写出」WARN**（纯噪声消除，无内容改写） |
 | `spring.mvc.publish-request-handled-events` 默认值 | `true`（请求完成即发布 `ServletRequestHandledEvent`） | **`false`**（**本项目有意关闭**，Boot 默认相反为 `true`：该事件对多数应用无实际用途，每请求发布纯属开销）。依赖该事件做监控/审计的需**显式开启**（见配置手册） |
 
-- 等价性佐证（各提交内附 JFR 数值）：`@RequestParam` 快路径 **CPU 采样/请求 −21%**、GET 分配 **−8.8%**；快路径资格在**构造期**判定（曾用「查找中途超阈再回退」，会被命中早退绕过 hash DoS 防护，回归用例捕获后修正）；`canDeserialize` 探测按 `mappingContext` 缓存（**约束**：默认 `ObjectMapper` 的能力集视为静态，运行期修改需同时 `clearCache` 该键与 `READ_JAVA_TYPE`/`WRITE_TYPE_SERIALIZABLE` 两个键——自定义 mapper 不缓存，保留请求级切换语义）。
-- 相关提交：`f515ae43`、`b6091749`、`bf1b88c8`、`59dc0ecb`、`21c3f8b1`、`2ec4e7c6`、`f3f9fa43`、`1708ed48`、`392747f8`、`d8c382cd`、`26281555`、`580ac83b`、`0254200d`、`5c3a23d2`
+- 实现约束与性能影响：`@RequestParam` 快路径 **CPU 采样/请求 −21%**、GET 分配 **−8.8%**；快路径资格在**构造期**判定（避免运行期回退绕过 hash DoS 防护）；`canDeserialize` 探测按 `mappingContext` 缓存（**约束**：默认 `ObjectMapper` 的能力集视为静态，运行期修改需同时 `clearCache` 该键与 `READ_JAVA_TYPE`/`WRITE_TYPE_SERIALIZABLE` 两个键——自定义 mapper 不缓存，保留请求级切换语义）。
 
 #### 7.12 视图层：模板可见变化与新增扩展点
 
@@ -658,7 +648,6 @@
 | 会话持久化与编码强制 | — | `server.servlet.session.persistent` / `.store-dir` / `.persistent-exclude`（JDK 序列化，每 session 一文件，不落盘 `transient` 属性）；`server.servlet.encoding.force` / `.force-request` / `.force-response` |
 | 配置中心动态刷新 | 改了配置需重启才生效 | 监听 `EnvironmentChangeEvent`（**按类名监听**，不引入 Spring Cloud 编译期依赖 ✓）→ 清空框架属性缓存；亦可调用 `WebContext.refreshProperties()` 手动触发。刷新失败逐字段保留旧值（见 7.11） |
 
-- 相关提交：`e6088584`、`30d1bf12`、`6aa5bd5f`、`9b6779ac`、`4f7ebbbf`、`24d4f768`
 
 ---
 
@@ -666,6 +655,7 @@
 ### 一、模块拆分：`spring-web-support` 一分为二
 
 **变更**：`spring-web-support` 不再存在，拆分为
+)
 
 - `spring-web-servlet`：纯 Servlet 桥接（Filter / Servlet / `HttpSession` / JSP / `@SessionAttribute` 等官方 `spring-web` 语义），**零 SpringMVC 依赖**；
 - `spring-web-mvc-support`：SpringMVC 兼容桥接（`org.springframework.web.servlet.*` 重写类、`WebMvcConfigurer` / `HandlerInterceptor` / `RequestBodyAdvice` 桥接），**依赖 `spring-web-servlet`**。
